@@ -1,6 +1,6 @@
 --[[
 ============================================================
-              COSMIC DEMON V1 BETA - BLACK STAR (RGB ROLES + CAMERA LOCK FIX)
+              COSMIC DEMON V1 BETA - AUTO FARM + ROLE CHAT + ESP WHITE
                     SINGLE LOCALSCRIPT
 ============================================================
 Place: StarterPlayer > StarterPlayerScripts
@@ -11,7 +11,9 @@ Included:
 - Black/red compact UI, left sidebar and internal scrolling
 - Independent draggable floating 👺 button
 - Permanent lightweight star background
-- Player ESP: 2D box, name, distance, health, role label
+- Player ESP: 2D box, name, distance, health, role label, all white, optional Killer-only filter
+- Killer Auto Farm: when armed, waits for an equipped Knife, teleports behind a nearby player and calls Tool:Activate; stops when Knife disappears
+- Automatic once-per-round chat announcement when both Assassin and Sheriff are detected through replicated Tools
 - Optional through-wall ESP for the experience creator/admin
 - AUXILIO: click right mouse button once to lock, click again to unlock;
   supports Shift Lock center and keeps a valid target selected
@@ -36,6 +38,8 @@ LIMITATIONS:
 - INTANGIBILIDADE / NOCLIP disables local character collisions; it is not server-side invulnerability.
 - Role scanning checks replicated Tool names/attributes in Character and Backpack.
   It cannot inspect private inventories or server-only role data that the client does not receive.
+- Auto Farm uses local character PivotTo and Tool:Activate; server movement/damage validation may reject either action.
+- Automatic role chat requires the TextChatService RBXGeneral (or another TextChannel) to be available.
 - Local keys are demonstrative, stored only in client memory, and are not secure licenses.
   Their countdown runs locally while this client session is active; leaving resets the local demo state.
 - No tracer is implemented.
@@ -54,6 +58,7 @@ local StarterGui = game:GetService("StarterGui")
 local GuiService = game:GetService("GuiService")
 local CollectionService = game:GetService("CollectionService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TextChatService = game:GetService("TextChatService")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -64,7 +69,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local CONFIG = {
     Name = "COSMIC DEMON",
-    Version = "V1 BETA BLACK STAR - RGB ROLES + CAMERA LOCK FIX",
+    Version = "V1 BETA BLACK STAR - AUTO FARM + ROLE CHAT",
 
     -- Accepts the supplied PlaceId or UniverseId.
     AllowedExperienceId = 142823291,
@@ -96,6 +101,10 @@ local CONFIG = {
 
     RoleRoundSeconds = 142, -- 2 minutes 22 seconds if no round attributes are published
     RoleAlertSeconds = 3,
+
+    AutoFarmInterval = 0.65,
+    AutoFarmMaxDistance = 500,
+    AutoFarmBehindOffset = 3.25,
 
 }
 
@@ -185,7 +194,10 @@ local State = {
         espHealth = false,
         espRole = true,
         espThroughWalls = IS_ADMIN,
+        espOnlyKiller = false,
         roleAlert = true,
+        autoAnnounceRoles = true,
+        autoFarm = false,
 
         speed = false,
         fly = false,
@@ -258,6 +270,14 @@ local State = {
     TrailAttachments = {},
 
     AimToggled = false,
+
+    FeatureRefresh = {},
+    RoleAnnouncementSent = false,
+    AutoFarmHadKnife = false,
+    AutoFarmMissingKnifeSince = nil,
+    AutoFarmTarget = nil,
+    AutoFarmLastAction = 0,
+    AutoFarmLastNotice = 0,
     CurrentAimTarget = nil,
     LastAimAcquire = 0,
 
@@ -703,18 +723,9 @@ local function HidePlayerESPData(data)
     end
 end
 
--- ASSASSINO: RGB animado; SHERIFF: azul; INOCENTE: preto.
--- O texto permanece claro para continuar legível sobre mapas escuros.
-local function GetRoleESPColor(player, role)
-    if role == "ASSASSINO" then
-        local userOffset = ((player.UserId % 997) / 997)
-        local hue = (os.clock() * 0.22 + userOffset) % 1
-        return Color3.fromHSV(hue, 0.95, 1)
-    elseif role == "SHERIFF" then
-        return COLORS.SheriffBlue
-    end
-
-    return COLORS.InnocentBlack
+-- Todas as marcações ESP usam branco para manter a leitura uniforme.
+local function GetRoleESPColor(_player, _role)
+    return COLORS.White
 end
 
 local function UpdatePlayerESP()
@@ -776,6 +787,13 @@ local function UpdatePlayerESP()
 
             local roleData = State.RoleCache[player]
             local roleName = roleData and roleData.Role or "INOCENTE"
+
+            -- Optional filter: display only players currently identified as Killer.
+            if State.Features.espOnlyKiller and roleName ~= "ASSASSINO" then
+                HidePlayerESPData(data)
+                return
+            end
+
             local edgeColor = GetRoleESPColor(player, roleName)
 
             if boxOn then
@@ -828,19 +846,9 @@ local function UpdatePlayerESP()
                 )
                 data.Info.Visible = true
 
-                if roleName == "ASSASSINO" then
-                    data.Info.TextColor3 = GetRoleESPColor(player, roleName)
-                    data.Info.BackgroundColor3 = COLORS.Panel
-                    data.Info.BackgroundTransparency = 0.18
-                elseif roleName == "SHERIFF" then
-                    data.Info.TextColor3 = COLORS.SheriffBlue
-                    data.Info.BackgroundColor3 = COLORS.Panel
-                    data.Info.BackgroundTransparency = 0.18
-                else
-                    data.Info.TextColor3 = COLORS.White
-                    data.Info.BackgroundColor3 = COLORS.InnocentBlack
-                    data.Info.BackgroundTransparency = 0.12
-                end
+                data.Info.TextColor3 = COLORS.White
+                data.Info.BackgroundColor3 = COLORS.Panel
+                data.Info.BackgroundTransparency = 0.18
             else
                 data.Info.Visible = false
                 data.Info.Text = ""
@@ -1066,6 +1074,7 @@ end
 local function ClearRoleCache()
     table.clear(State.RoleCache)
     table.clear(State.RoleAlertData)
+    State.RoleAnnouncementSent = false
 
     State.RoleAlertToken += 1
 
@@ -1184,8 +1193,10 @@ local function CheckRoundState()
     return true
 end
 
+local TryAnnounceRolesInChat
+
 local function CheckPlayerRole(player)
-    if not State.IsAdmin or not player or player == LocalPlayer then
+    if not State.IsAdmin or not player then
         return
     end
 
@@ -1220,6 +1231,9 @@ local function CheckPlayerRole(player)
     }
 
     ShowRoleAlert(player, role)
+    if TryAnnounceRolesInChat then
+        TryAnnounceRolesInChat()
+    end
 end
 
 local function ScheduleRoleCheck(player)
@@ -1712,11 +1726,9 @@ if LocalPlayer.Character then
 end
 
 local function RegisterPlayer(player)
-    if player == LocalPlayer then
-        return
+    if player ~= LocalPlayer then
+        CreatePlayerESP(player)
     end
-
-    CreatePlayerESP(player)
 
     local watchedContainers = {}
 
@@ -1879,6 +1891,249 @@ local function Notify(message)
 end
 
 --============================================================
+-- 15A. AUTOMATIC ROLE ANNOUNCEMENT (ONCE PER ROUND)
+--============================================================
+
+TryAnnounceRolesInChat = function()
+    if not State.Features.autoAnnounceRoles or State.RoleAnnouncementSent then
+        return
+    end
+
+    local killerName, sheriffName
+
+    for player, roleData in pairs(State.RoleCache) do
+        if player and player.Parent == Players and roleData then
+            if roleData.Role == "ASSASSINO" and not killerName then
+                killerName = player.DisplayName
+            elseif roleData.Role == "SHERIFF" and not sheriffName then
+                sheriffName = player.DisplayName
+            end
+        end
+    end
+
+    if not killerName or not sheriffName then
+        return
+    end
+
+    local channels = TextChatService:FindFirstChild("TextChannels")
+    local channel = channels and channels:FindFirstChild("RBXGeneral")
+
+    if not channel and channels then
+        for _, candidate in ipairs(channels:GetChildren()) do
+            if candidate:IsA("TextChannel") then
+                channel = candidate
+                break
+            end
+        end
+    end
+
+    if not channel or not channel:IsA("TextChannel") then
+        return
+    end
+
+    local message = string.format(
+        "ROUND ROLES | ASSASSINO: %s | SHERIFF: %s",
+        killerName,
+        sheriffName
+    )
+
+    -- Mark before sending so role scans cannot post duplicate messages.
+    State.RoleAnnouncementSent = true
+
+    task.spawn(function()
+        local ok = pcall(function()
+            channel:SendAsync(message)
+        end)
+
+        if not ok and State.Running then
+            State.RoleAnnouncementSent = false
+            Notify("NÃO FOI POSSÍVEL ENVIAR OS PAPÉIS NO CHAT")
+        end
+    end)
+end
+
+--============================================================
+-- 15B. KILLER AUTO-FARM (LOCAL CHARACTER + EQUIPPED TOOL)
+--============================================================
+
+local function FindLocalKnife()
+    local character = LocalPlayer.Character
+    if not character then
+        return nil, false, false
+    end
+
+    -- An equipped Knife is required to activate the Tool.
+    for _, child in ipairs(character:GetChildren()) do
+        if child:IsA("Tool") and GetToolRole(child) == "ASSASSINO" then
+            return child, true, true
+        end
+    end
+
+    -- Check Backpack so Auto Farm can remain armed during a short equip swap.
+    local backpack = LocalPlayer:FindFirstChildOfClass("Backpack")
+        or LocalPlayer:FindFirstChild("Backpack")
+
+    if backpack then
+        for _, child in ipairs(backpack:GetChildren()) do
+            if child:IsA("Tool") and GetToolRole(child) == "ASSASSINO" then
+                return child, false, true
+            end
+        end
+    end
+
+    return nil, false, false
+end
+
+local function FindNearestFarmTarget()
+    local root = State.Root
+    if not root or not root.Parent then
+        return nil
+    end
+
+    local nearestPlayer = nil
+    local nearestDistance = CONFIG.AutoFarmMaxDistance
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local character = player.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            local targetRoot = character and character:FindFirstChild("HumanoidRootPart")
+
+            local knownRole = State.RoleCache[player]
+            local isOtherKiller = knownRole and knownRole.Role == "ASSASSINO"
+
+            if character and humanoid and humanoid.Health > 0
+                and targetRoot and targetRoot:IsA("BasePart")
+                and not isOtherKiller then
+
+                local distance = (root.Position - targetRoot.Position).Magnitude
+                if distance < nearestDistance then
+                    nearestDistance = distance
+                    nearestPlayer = player
+                end
+            end
+        end
+    end
+
+    return nearestPlayer
+end
+
+local function StopAutoFarm(reason)
+    if not State.Features.autoFarm then
+        return
+    end
+
+    State.Features.autoFarm = false
+    State.AutoFarmHadKnife = false
+    State.AutoFarmMissingKnifeSince = nil
+    State.AutoFarmTarget = nil
+    State.AutoFarmLastAction = 0
+
+    local refresh = State.FeatureRefresh and State.FeatureRefresh.autoFarm
+    if refresh then
+        pcall(refresh)
+    end
+
+    if reason then
+        Notify(reason)
+    end
+end
+
+local function UpdateAutoFarm()
+    if not State.Running or not State.Features.autoFarm then
+        return
+    end
+
+    if not State.IsAdmin then
+        StopAutoFarm("AUTO FARM NÃO AUTORIZADO NESTA EXPERIÊNCIA")
+        return
+    end
+
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+
+    if not character or not humanoid or humanoid.Health <= 0 or not root then
+        StopAutoFarm("AUTO FARM PAUSADO: PERSONAGEM INDISPONÍVEL")
+        return
+    end
+
+    local knife, equipped, exists = FindLocalKnife()
+
+    if not exists then
+        if State.AutoFarmHadKnife then
+            State.AutoFarmMissingKnifeSince = State.AutoFarmMissingKnifeSince or os.clock()
+            if os.clock() - State.AutoFarmMissingKnifeSince >= 0.55 then
+                StopAutoFarm("KNIFE REMOVIDA — AUTO FARM DESLIGADO")
+            end
+        end
+        return
+    end
+
+    State.AutoFarmHadKnife = true
+    State.AutoFarmMissingKnifeSince = nil
+
+    -- Wait for the Knife to be equipped; do not treat Backpack storage as an attack.
+    if not equipped or not knife or knife.Parent ~= character then
+        return
+    end
+
+    if knife.Enabled == false then
+        return
+    end
+
+    local now = os.clock()
+    if now - State.AutoFarmLastAction < CONFIG.AutoFarmInterval then
+        return
+    end
+
+    local target = State.AutoFarmTarget
+    local targetCharacter = target and target.Character
+    local targetHumanoid = targetCharacter and targetCharacter:FindFirstChildOfClass("Humanoid")
+    local targetRoot = targetCharacter and targetCharacter:FindFirstChild("HumanoidRootPart")
+
+    if not target or target.Parent ~= Players
+        or not targetHumanoid or targetHumanoid.Health <= 0
+        or not targetRoot or not targetRoot:IsA("BasePart") then
+        target = FindNearestFarmTarget()
+        State.AutoFarmTarget = target
+        targetCharacter = target and target.Character
+        targetHumanoid = targetCharacter and targetCharacter:FindFirstChildOfClass("Humanoid")
+        targetRoot = targetCharacter and targetCharacter:FindFirstChild("HumanoidRootPart")
+    end
+
+    if not target or not targetRoot or not targetCharacter then
+        return
+    end
+
+    local distance = (root.Position - targetRoot.Position).Magnitude
+    if distance > CONFIG.AutoFarmMaxDistance then
+        State.AutoFarmTarget = nil
+        return
+    end
+
+    -- Move behind the selected player and face them, then activate the equipped Knife.
+    local behindPosition = (targetRoot.CFrame * CFrame.new(0, 0, CONFIG.AutoFarmBehindOffset)).Position
+    local destination = CFrame.lookAt(behindPosition, targetRoot.Position)
+
+    local moved = pcall(function()
+        character:PivotTo(destination)
+    end)
+
+    if not moved then
+        return
+    end
+
+    State.AutoFarmLastAction = now
+
+    -- Tool:Activate() invokes the game's normal Tool activation path.
+    -- Damage still depends on the experience's own Tool/server validation.
+    pcall(function()
+        knife:Activate()
+    end)
+end
+
+--============================================================
 -- 16. ROLE ALERT GUI - BOTH ROUND ROLES
 --============================================================
 
@@ -1984,6 +2239,7 @@ local function SetFeature(id, enabled)
     if not State.IsAdmin and (
         id == "aimAssist" or id == "espThroughWalls" or id == "speed"
         or id == "fly" or id == "noclip" or id == "godmode"
+        or id == "autoFarm"
     ) then
         Notify("FUNÇÃO ADMINISTRATIVA: SOMENTE NO SEU JOGO")
         return false
@@ -2028,6 +2284,25 @@ local function SetFeature(id, enabled)
                 RoleAlertFrame.Visible = false
             elseif not State.IsAdmin then
                 return false
+            end
+        elseif id == "autoFarm" then
+            if enabled then
+                State.AutoFarmHadKnife = false
+                State.AutoFarmMissingKnifeSince = nil
+                State.AutoFarmTarget = nil
+                State.AutoFarmLastAction = 0
+                Notify("AUTO FARM ARMADO — AGUARDANDO KNIFE")
+            else
+                State.AutoFarmHadKnife = false
+                State.AutoFarmMissingKnifeSince = nil
+                State.AutoFarmTarget = nil
+                State.AutoFarmLastAction = 0
+            end
+        elseif id == "espOnlyKiller" then
+            UpdatePlayerESP()
+        elseif id == "autoAnnounceRoles" then
+            if enabled and TryAnnounceRolesInChat then
+                TryAnnounceRolesInChat()
             end
         end
         return true
@@ -2128,6 +2403,7 @@ local function CreateToggleRow(parent, feature)
         rowStroke.Color = active and COLORS.Bright or COLORS.DarkGray
     end
 
+    State.FeatureRefresh[feature.Id] = Refresh
     Refresh()
 
     Connect(toggle.Activated, function()
@@ -2366,6 +2642,7 @@ local function CreateMain()
     CreateToggleRow(visual, {Id = "espHealth", Name = "ESP HEALTH", Description = "Vida atual do jogador", Level = 10})
     CreateToggleRow(visual, {Id = "espRole", Name = "ROLE LABEL", Description = "Papel detectado nesta rodada", Level = 10})
     CreateToggleRow(visual, {Id = "espThroughWalls", Name = "ESP THROUGH WALLS", Description = "Visão através de paredes para teste administrativo", Level = 40})
+    CreateToggleRow(visual, {Id = "espOnlyKiller", Name = "SOMENTE ASSASSINO", Description = "Exibe apenas jogadores identificados como Killer", Level = 10})
 
     -- MOVIMENTO.
     local movement = pages.MOVIMENTO
@@ -2393,6 +2670,7 @@ local function CreateMain()
     local combat = pages.COMBATE
     CreateSectionLabel(combat, "TRAINING TOOLS")
     CreateToggleRow(combat, {Id = "practiceMode", Name = "MODO DE TREINO", Description = "Painel de apoio para testes", Level = 10})
+    CreateToggleRow(combat, {Id = "autoFarm", Name = "AUTO FARM KILLER", Description = "Vai atrás do jogador e ativa a Knife; desliga quando a Knife some", Level = 40})
     local comboLabel = Label(combat, "COMBO: 0", UDim2.new(1, -8, 0, 30), UDim2.fromOffset(4, 0), Enum.Font.SciFi, COLORS.Bright)
     comboLabel.TextSize = 16
     State.ComboLabel = comboLabel
@@ -2416,6 +2694,7 @@ local function CreateMain()
     local settings = pages["CONFIGURAÇÕES"]
     CreateSectionLabel(settings, "INTERFACE")
     CreateToggleRow(settings, {Id = "notifications", Name = "NOTIFICAÇÕES", Description = "Avisos do painel", Level = 10})
+    CreateToggleRow(settings, {Id = "autoAnnounceRoles", Name = "ANUNCIAR PAPÉIS NO CHAT", Description = "Envia assassino e sheriff uma vez por rodada", Level = 10})
     CreateToggleRow(settings, {Id = "animatedBorder", Name = "BORDA ANIMADA", Description = "Animação leve do contorno", Level = 10})
     CreateToggleRow(settings, {Id = "transitions", Name = "ANIMAÇÕES DE TRANSIÇÃO", Description = "Transições ao trocar de catálogo", Level = 10})
     CreateToggleRow(settings, {Id = "compact", Name = "MODO COMPACTO", Description = "Reduz o tamanho do painel", Level = 10})
@@ -2720,6 +2999,7 @@ end)
 local renderAccumulator = 0
 local movementAccumulator = 0
 local roleAccumulator = 0
+local autoFarmAccumulator = 0
 
 Connect(RunService.RenderStepped, function(deltaTime)
     if not State.Running then return end
@@ -2727,6 +3007,7 @@ Connect(RunService.RenderStepped, function(deltaTime)
     renderAccumulator += deltaTime
     movementAccumulator += deltaTime
     roleAccumulator += deltaTime
+    autoFarmAccumulator += deltaTime
 
     -- Permanent star animation: 8 updates per second.
     if renderAccumulator >= 1 / 8 then
@@ -2787,6 +3068,14 @@ Connect(RunService.RenderStepped, function(deltaTime)
         ScanRoles()
     end
 
+    -- Auto Farm runs at a low fixed rate instead of every rendered frame.
+    if autoFarmAccumulator >= 0.12 then
+        autoFarmAccumulator = 0
+        if State.Features.autoFarm then
+            UpdateAutoFarm()
+        end
+    end
+
     -- Animated border.
     if State.MainStroke and State.Features.animatedBorder then
         local pulse = (math.sin(os.clock() * 1.4) + 1) / 2
@@ -2822,6 +3111,9 @@ local function Shutdown()
     State.AimToggled = false
     State.CurrentAimTarget = nil
     State.LastAimAcquire = 0
+    State.Features.autoFarm = false
+    State.AutoFarmTarget = nil
+    State.AutoFarmHadKnife = false
 
     pcall(function()
         RunService:UnbindFromRenderStep(AIM_RENDER_BINDING)
@@ -2862,6 +3154,15 @@ local function Shutdown()
         State.HideGuiConnection:Disconnect()
         State.HideGuiConnection = nil
     end
+
+    for _, playerConnections in pairs(State.PlayerConnections) do
+        for _, connection in ipairs(playerConnections) do
+            if connection and connection.Connected then
+                connection:Disconnect()
+            end
+        end
+    end
+    table.clear(State.PlayerConnections)
 
     for _, connection in ipairs(State.Connections) do
         if connection and connection.Connected then
@@ -3032,5 +3333,5 @@ end
 CreateLicenseScreen()
 
 --============================================================
--- END COSMIC DEMON V1 BETA
+-- END COSMIC DEMON V1 BETA - AUTO FARM + ROLE CHAT
 --============================================================
