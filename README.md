@@ -31,6 +31,7 @@ Included:
 - Local invisibility effect (only this client sees the transparency change)
 - Local BindableEvent module bus for coordinating features inside this LocalScript
 - Short animated loading screen before the license card
+- OP catalog with GHOST: repeatedly plays animation 80315862997135 while enabled
 
 AUTHORIZATION:
 The local interface and local test controls are enabled when
@@ -51,6 +52,7 @@ LIMITATIONS:
 - Local keys are demonstrative, stored only in client memory, and are not secure licenses.
   Their countdown runs locally while this client session is active; leaving resets the local demo state.
 - No tracer is implemented.
+- GHOST loops animation 80315862997135 locally; the asset must be permitted for this experience and compatible with the avatar rig.
 ============================================================
 ]]
 
@@ -198,6 +200,7 @@ local State = {
     SelectedTab = "AUXILIO",
 
     Features = {
+        ghost = false,
         aimAssist = false,
         hideUIs = false,
         fovCircle = false,
@@ -333,6 +336,9 @@ local State = {
     TrailAttachments = {},
 
     AimToggled = false,
+
+    GhostTrack = nil,
+    GhostAnimation = nil,
 
     FeatureRefresh = {},
     RoleAnnouncementSent = false,
@@ -1909,10 +1915,96 @@ local function UpdateAimAssist(deltaTime)
 end
 
 --============================================================
--- 14. CHARACTER / PLAYER EVENTS
+-- 14. GHOST ABILITY - REPEATING CHARACTER ANIMATION
+--============================================================
+
+local GHOST_ANIMATION_ID = "rbxassetid://80315862997135"
+
+local function StopGhostAnimation(fadeTime)
+    local track = State.GhostTrack
+    State.GhostTrack = nil
+
+    if track then
+        pcall(function()
+            if track.IsPlaying then
+                track:Stop(fadeTime or 0.12)
+            end
+        end)
+        pcall(function() track:Destroy() end)
+    end
+
+    local animation = State.GhostAnimation
+    State.GhostAnimation = nil
+
+    if animation then
+        pcall(function() animation:Destroy() end)
+    end
+end
+
+local function PlayGhostAnimation()
+    StopGhostAnimation(0)
+
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+
+    if not character or not humanoid or humanoid.Health <= 0 then
+        Notify("GHOST: PERSONAGEM NÃO ESTÁ PRONTO")
+        return false
+    end
+
+    -- Roblox normally creates Animator on the server. Wait briefly for it;
+    -- create a local fallback only so the animation can still preview locally.
+    local animator = humanoid:FindFirstChildOfClass("Animator")
+    if not animator then
+        animator = humanoid:WaitForChild("Animator", 3)
+    end
+    if not animator then
+        animator = Instance.new("Animator")
+        animator.Parent = humanoid
+    end
+
+    local animation = Instance.new("Animation")
+    animation.Name = "CosmicGhostAnimation"
+    animation.AnimationId = GHOST_ANIMATION_ID
+    State.GhostAnimation = animation
+
+    local loaded, trackOrError = pcall(function()
+        return animator:LoadAnimation(animation)
+    end)
+
+    if not loaded or not trackOrError then
+        StopGhostAnimation(0)
+        warn("COSMIC DEMON GHOST: não foi possível carregar a animação:", trackOrError)
+        Notify("GHOST: FALHA AO CARREGAR ANIMAÇÃO")
+        return false
+    end
+
+    local track = trackOrError
+    State.GhostTrack = track
+
+    local played, playError = pcall(function()
+        track.Looped = true
+        track.Priority = Enum.AnimationPriority.Action
+        track:Play(0.15, 1, 1)
+    end)
+
+    if not played then
+        StopGhostAnimation(0)
+        warn("COSMIC DEMON GHOST: falha ao iniciar animação:", playError)
+        Notify("GHOST: NÃO FOI POSSÍVEL INICIAR")
+        return false
+    end
+
+    Notify("GHOST ATIVADO — ANIMAÇÃO EM LOOP")
+    return true
+end
+
+--============================================================
+-- 15. CHARACTER / PLAYER EVENTS
 --============================================================
 
 local function RefreshCharacter(character)
+    StopGhostAnimation(0)
     if SetLocalInvisibility then
         pcall(function() SetLocalInvisibility(false) end)
     end
@@ -1961,6 +2053,13 @@ local function RefreshCharacter(character)
     end
     if State.Features.localInvisible and SetLocalInvisibility then
         SetLocalInvisibility(true)
+    end
+    if State.Features.ghost then
+        task.defer(function()
+            if State.Running and State.Features.ghost and LocalPlayer.Character == character then
+                PlayGhostAnimation()
+            end
+        end)
     end
 end
 
@@ -2698,7 +2797,14 @@ local function SetFeature(id, enabled)
     State.Features[id] = enabled
 
     local ok, result = pcall(function()
-        if id == "aimAssist" then
+        if id == "ghost" then
+            if enabled then
+                if not PlayGhostAnimation() then return false end
+            else
+                StopGhostAnimation(0.15)
+                Notify("GHOST DESATIVADO")
+            end
+        elseif id == "aimAssist" then
             if not enabled then
                 State.AimToggled = false
                 State.CurrentAimTarget = nil
@@ -3069,7 +3175,7 @@ local function CreateMain()
     local pages = {}
     State.Pages = pages
 
-    local catalogNames = {"AUXILIO", "VISUAIS", "MOVIMENTO", "UTILITÁRIOS", "CONFIGURAÇÕES", "SUPORTE"}
+    local catalogNames = {"AUXILIO", "OP", "VISUAIS", "MOVIMENTO", "UTILITÁRIOS", "CONFIGURAÇÕES", "SUPORTE"}
 
     for _, name in ipairs(catalogNames) do
         local page = New("ScrollingFrame", {
@@ -3103,6 +3209,11 @@ local function CreateMain()
         }, page)
         pages[name] = page
     end
+
+    -- OP: character abilities.
+    local op = pages.OP
+    CreateSectionLabel(op, "HABILIDADES")
+    CreateToggleRow(op, {Id = "ghost", Name = "GHOST", Description = "Reproduz repetidamente a animação 80315862997135", Level = 10})
 
     -- AUXILIO.
     local aux = pages.AUXILIO
@@ -3418,6 +3529,7 @@ local function CreateMain()
     -- SIDEBAR BUTTONS.
     local icons = {
         AUXILIO = "◎",
+        OP = "✦",
         VISUAIS = "◈",
         MOVIMENTO = "↗",
         ["UTILITÁRIOS"] = "✧",
@@ -3867,6 +3979,8 @@ local function Shutdown()
 
     State.AimToggled = false
     State.CurrentAimTarget = nil
+    State.Features.ghost = false
+    StopGhostAnimation(0)
     State.LastAimAcquire = 0
     State.Features.autoFarm = false
     State.AutoFarmTarget = nil
