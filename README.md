@@ -1,30 +1,43 @@
 --[[
 ============================================================
-                 COSMIC DEMON - LOCAL V11
-                    BLACK STAR EDITION
+              COSMIC DEMON V1 BETA - BLACK STAR
+                    SINGLE LOCALSCRIPT
 ============================================================
-Roblox Studio: StarterPlayer > StarterPlayerScripts
-Type: LocalScript
+Place: StarterPlayer > StarterPlayerScripts
 
-LOCAL FEATURES:
-- Red/black compact interface with left sidebar
-- Internal scrolling with mouse wheel
-- Independent, draggable floating demon button (👺)
-- Permanent lightweight star decoration
-- Player ESP overlay for OTHER players: 2D box, name, distance and health
-  (optional through-wall display; tracer removed)
-- Local WalkSpeed control
-- Local teleport to SpawnLocation and return position
-- AUXILIO tab with mouse-2 aim lock toggle and FOV circle
-- Practice combo counter and NPC tag counter
-- Local demo key system with 1/7/30 day and lifetime keys
+DESIGNED FOR YOUR OWN ROBLOX EXPERIENCE.
 
-IMPORTANT LIMITATIONS:
-- This is a single LocalScript. Local WalkSpeed and PivotTo changes can
-  be corrected by the server. This script does not bypass server authority.
-- The local key database is not secure authentication. Do not sell keys
-  using a client-only database.
-- Use player tracking and through-wall overlays only in experiences you own or are authorized to test.
+Included:
+- Black/red compact UI, left sidebar and internal scrolling
+- Independent draggable floating 👺 button
+- Permanent lightweight star background
+- Player ESP: 2D box, name, distance, health, role label
+- Optional through-wall ESP for the experience creator/admin
+- AUXILIO: hold right mouse button to camera-follow a visible player
+  (creator/admin only; sticky target; supports Shift Lock center)
+- Event-driven role alert when an equipped Knife/Gun is replicated;
+  role is remembered until round end or 120-second fallback
+- Three-second role notification with avatar headshots
+- Local speed, fly, adjustable fly speed, event-driven noclip and spawn teleport
+- Local test godmode (server may override it)
+- Hide other PlayerGui ScreenGuis and supported CoreGui elements
+- Local demo keys: 1 / 7 / 30 days / lifetime
+
+AUTHORIZATION:
+The local interface and local test controls are enabled when
+PlaceId OR GameId matches 142823291. No creator-name check is used.
+This is a client-side gate, not secure server authentication.
+The Roblox server can still reject or correct client-side changes.
+
+LIMITATIONS:
+- One LocalScript cannot force server-authoritative movement,
+  health, damage immunity, or collision rules. Server systems may correct client changes.
+- INTANGIBILIDADE / NOCLIP disables local character collisions; it is not server-side invulnerability.
+- Role scanning checks replicated player attributes, Team, Character tools, and Backpack tools.
+  It cannot reveal server-private role data that the experience does not replicate.
+- Local keys are demonstrative, stored only in client memory, and are not secure licenses.
+  Their countdown runs locally while this client session is active; leaving resets the local demo state.
+- No tracer is implemented.
 ============================================================
 ]]
 
@@ -33,54 +46,112 @@ IMPORTANT LIMITATIONS:
 --============================================================
 
 local Players = game:GetService("Players")
-local UIS = game:GetService("UserInputService")
+local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
-local CollectionService = game:GetService("CollectionService")
 local StarterGui = game:GetService("StarterGui")
 local GuiService = game:GetService("GuiService")
+local CollectionService = game:GetService("CollectionService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
-local Player = Players.LocalPlayer
-local PlayerGui = Player:WaitForChild("PlayerGui")
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 --============================================================
--- 02. CONFIG
+-- 02. CONFIGURATION
 --============================================================
 
 local CONFIG = {
     Name = "COSMIC DEMON",
-    Version = "LOCAL V11",
-    Width = 650,
-    Height = 430,
-    CompactWidth = 560,
-    CompactHeight = 385,
+    Version = "V1 BETA BLACK STAR",
+
+    -- Accepts the supplied PlaceId or UniverseId.
+    AllowedExperienceId = 142823291,
+
+    Width = 660,
+    Height = 445,
+    CompactWidth = 575,
+    CompactHeight = 395,
+
     MenuKey = Enum.KeyCode.RightControl,
-    StarCount = 32,
-    ESPRate = 1 / 12,
-    StarRate = 1 / 8,
+    StarCount = 34,
+
+    ESPUpdateRate = 1 / 30,
+    RoleScanRate = 0.35, -- event-driven on inventory changes; periodic fallback
+    MovementUpdateRate = 1 / 30,
+
     DefaultSpeed = 24,
     MinSpeed = 16,
-    MaxSpeed = 32,
-    DefaultCircleSize = 220,
-    AimSelectionRadius = 260,
-    AimSmoothness = 12,
-}
+    MaxSpeed = 60,
 
-local COLORS = {
-    Background = Color3.fromRGB(5, 5, 7),
-    Panel = Color3.fromRGB(13, 11, 14),
-    Panel2 = Color3.fromRGB(22, 16, 20),
-    Red = Color3.fromRGB(178, 16, 48),
-    Bright = Color3.fromRGB(245, 35, 70),
-    DarkRed = Color3.fromRGB(70, 7, 21),
-    White = Color3.fromRGB(245, 240, 243),
-    Gray = Color3.fromRGB(148, 132, 140),
-    DarkGray = Color3.fromRGB(65, 55, 61),
-    Green = Color3.fromRGB(70, 210, 140),
+    DefaultFlySpeed = 42,
+    MinFlySpeed = 10,
+    MaxFlySpeed = 120,
+
+    DefaultFOVCircle = 220,
+    AimRadius = 190,
+    AimSmoothness = 0.18,
+
+    RoleMemorySeconds = 120, -- fallback if the experience does not publish round state
+    RoleAlertSeconds = 3,
+
 }
 
 --============================================================
--- 03. STATE
+-- 02A. EXPERIENCE ID GATE
+--============================================================
+-- The script initializes only inside the requested experience.
+-- Roblox PlaceId identifies a place; GameId identifies its universe.
+-- Accepting either makes this work whether 142823291 is either ID.
+
+local ALLOWED_ID = tonumber(CONFIG.AllowedExperienceId)
+local CURRENT_PLACE_ID = tonumber(game.PlaceId) or 0
+local CURRENT_UNIVERSE_ID = tonumber(game.GameId) or 0
+
+local function IsAllowedExperience()
+    return ALLOWED_ID ~= nil
+        and (CURRENT_PLACE_ID == ALLOWED_ID
+        or CURRENT_UNIVERSE_ID == ALLOWED_ID)
+end
+
+local EXPERIENCE_AUTHORIZED = IsAllowedExperience()
+
+if not EXPERIENCE_AUTHORIZED then
+    warn(string.format(
+        "COSMIC DEMON V1 BETA: ID não corresponde. Permitido=%s | PlaceId=%s | GameId=%s",
+        tostring(ALLOWED_ID),
+        tostring(CURRENT_PLACE_ID),
+        tostring(CURRENT_UNIVERSE_ID)
+    ))
+    return
+end
+
+local COLORS = {
+    Background = Color3.fromRGB(4, 4, 6),
+    Panel = Color3.fromRGB(12, 10, 13),
+    Panel2 = Color3.fromRGB(21, 15, 19),
+    Panel3 = Color3.fromRGB(29, 17, 22),
+    Red = Color3.fromRGB(180, 16, 48),
+    Bright = Color3.fromRGB(245, 35, 70),
+    DarkRed = Color3.fromRGB(67, 6, 20),
+    White = Color3.fromRGB(245, 240, 243),
+    Gray = Color3.fromRGB(148, 132, 140),
+    DarkGray = Color3.fromRGB(65, 55, 61),
+    Green = Color3.fromRGB(65, 205, 135),
+    Gold = Color3.fromRGB(235, 184, 83),
+}
+
+--============================================================
+-- 03. AUTHORIZATION BY EXPERIENCE ID ONLY
+--============================================================
+-- The supplied experience ID is the only local authorization gate.
+-- All local test controls are unlocked when PlaceId OR GameId matches.
+-- This is a client-side convenience check, not secure access control.
+
+local IS_ADMIN = EXPERIENCE_AUTHORIZED
+
+--============================================================
+-- 04. STATE
 --============================================================
 
 local State = {
@@ -91,34 +162,44 @@ local State = {
     Expiration = nil,
     UsedKeys = {},
 
+    IsAdmin = IS_ADMIN,
     MenuOpen = true,
     WaitingForKey = false,
+    WaitingForFlyKey = false,
     MenuKey = CONFIG.MenuKey,
     SelectedTab = "AUXILIO",
 
     Features = {
-        espBox = false,
-        espName = false,
-        espDistance = false,
-        espHealth = false,
-        espWall = true,
-        espTeamCheck = false,
-        aimbot = false,
+        aimAssist = false,
         hideUIs = false,
         fovCircle = false,
         crosshair = false,
 
+        espBox = false,
+        espName = false,
+        espDistance = false,
+        espHealth = false,
+        espRole = true,
+        espThroughWalls = IS_ADMIN,
+        roleAlert = true,
+
         speed = false,
+        fly = false,
+        noclip = false,
+        godmode = false,
         trail = false,
 
+        roleAlert = true,
         practiceMode = false,
         notifications = true,
-        animatedBorder = true,
         transitions = true,
+        animatedBorder = true,
         compact = false,
     },
 
     SpeedValue = CONFIG.DefaultSpeed,
+    FlySpeed = CONFIG.DefaultFlySpeed,
+    FOVCircleSize = CONFIG.DefaultFOVCircle,
     Combo = 0,
 
     Character = nil,
@@ -127,10 +208,23 @@ local State = {
     OriginalWalkSpeed = nil,
     OriginalJumpPower = nil,
     OriginalJumpHeight = nil,
+    OriginalMaxHealth = nil,
 
-    LastPosition = nil,
-    OriginalCamera = nil,
+    PreviousPosition = nil,
     OriginalCameraFOV = nil,
+
+    Connections = {},
+    PlayerConnections = {},
+    PlayerESP = {},
+    RoleCache = {},
+    RoleAlertToken = 0,
+    RoleAlertData = {},
+    RoleAlertSlots = {},
+
+    Stars = {},
+    LastESPUpdate = 0,
+    LastRoleScan = 0,
+    LastMovementUpdate = 0,
 
     Screen = nil,
     Main = nil,
@@ -139,33 +233,38 @@ local State = {
     MainScale = nil,
     LicenseLabel = nil,
     NotificationHolder = nil,
-
-    Pages = {},
-    TabButtons = {},
-    PlayerESP = {},
-    Stars = {},
-    Connections = {},
-
-    LastESPUpdate = 0,
-    LastStarUpdate = 0,
-
+    RoleAlertFrame = nil,
     FOVCircle = nil,
     Crosshair = nil,
-    ComboLabel = nil,
-    SpeedLabel = nil,
-    SpawnLabel = nil,
+    Pages = {},
+    TabButtons = {},
 
-    Trail = nil,
-    TrailAttachments = {},
-
-    AimTarget = nil,
     HiddenScreenGuis = {},
     CoreGuiStates = {},
     HideGuiConnection = nil,
+
+    FlyAttachment = nil,
+    FlyVelocity = nil,
+    FlyOrientation = nil,
+    NoclipOriginal = {},
+    NoclipConnection = nil,
+    IntangibleOriginal = {},
+    IntangibleConnection = nil,
+    TrailObject = nil,
+    TrailAttachments = {},
+
+    AimHeld = false,
+    CurrentAimTarget = nil,
+
+    LastRoundId = nil,
+    LastRoundActive = nil,
+    RoundTrackingAvailable = false,
+
+    Shutdown = nil,
 }
 
 --============================================================
--- 04. LOCAL DEMO LICENSES
+-- 05. LOCAL DEMO LICENSES
 --============================================================
 
 local KEY_DATABASE = {}
@@ -219,12 +318,19 @@ RegisterKeys(THIRTY_DAY_KEYS, 2592000, 40, "30 DIAS")
 RegisterKeys(LIFETIME_KEYS, nil, 50, "VITALÍCIA")
 
 --============================================================
--- 05. UTILITIES
+-- 06. UTILITIES
 --============================================================
 
 local function Connect(signal, callback)
     local connection = signal:Connect(callback)
     table.insert(State.Connections, connection)
+    return connection
+end
+
+local function ConnectPlayer(player, signal, callback)
+    local connection = signal:Connect(callback)
+    State.PlayerConnections[player] = State.PlayerConnections[player] or {}
+    table.insert(State.PlayerConnections[player], connection)
     return connection
 end
 
@@ -256,7 +362,7 @@ local function Tween(object, duration, properties)
         return nil
     end
 
-    local ok, tween = pcall(function()
+    local ok, animation = pcall(function()
         return TweenService:Create(
             object,
             TweenInfo.new(duration, Enum.EasingStyle.Quart, Enum.EasingDirection.Out),
@@ -264,15 +370,15 @@ local function Tween(object, duration, properties)
         )
     end)
 
-    if ok and tween then
-        tween:Play()
-        return tween
+    if ok and animation then
+        animation:Play()
+        return animation
     end
 
     return nil
 end
 
-local function MakeLabel(parent, text, size, position, font, color)
+local function Label(parent, text, size, position, font, color)
     return New("TextLabel", {
         Size = size,
         Position = position,
@@ -280,7 +386,7 @@ local function MakeLabel(parent, text, size, position, font, color)
         Text = text,
         TextColor3 = color or COLORS.White,
         Font = font or Enum.Font.Gotham,
-        TextSize = 10,
+        TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
         BorderSizePixel = 0,
@@ -292,21 +398,22 @@ local function IsUnlocked(level)
 end
 
 --============================================================
--- 06. GUI ROOT AND PERMANENT STARS
+-- 07. SCREEN GUI AND STARFIELD
 --============================================================
 
-local oldGui = PlayerGui:FindFirstChild("CosmicDemonLocalV11")
+local oldGui = PlayerGui:FindFirstChild("CosmicDemonV15")
 if oldGui then
     oldGui:Destroy()
 end
 
 local Screen = New("ScreenGui", {
-    Name = "CosmicDemonLocalV11",
+    Name = "CosmicDemonV15",
     ResetOnSpawn = false,
     IgnoreGuiInset = true,
-    DisplayOrder = 1000,
+    DisplayOrder = 10000,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, PlayerGui)
+
 State.Screen = Screen
 
 local StarLayer = New("Frame", {
@@ -317,43 +424,41 @@ local StarLayer = New("Frame", {
     ZIndex = 0,
 }, Screen)
 
-local RandomGenerator = Random.new()
+local rng = Random.new()
 for i = 1, CONFIG.StarCount do
     local star = New("TextLabel", {
-        Size = UDim2.fromOffset(RandomGenerator:NextInteger(3, 6), RandomGenerator:NextInteger(3, 6)),
-        Position = UDim2.fromScale(RandomGenerator:NextNumber(), RandomGenerator:NextNumber()),
+        Size = UDim2.fromOffset(7, 7),
+        Position = UDim2.fromScale(rng:NextNumber(), rng:NextNumber()),
         BackgroundTransparency = 1,
-        Text = i % 4 == 0 and "✦" or "·",
-        TextColor3 = i % 5 == 0 and COLORS.Bright or COLORS.White,
-        TextTransparency = RandomGenerator:NextNumber(0.25, 0.7),
+        Text = (i % 4 == 0) and "✦" or "·",
+        TextColor3 = (i % 5 == 0) and COLORS.Bright or COLORS.White,
+        TextTransparency = rng:NextNumber(0.25, 0.72),
         Font = Enum.Font.GothamBold,
-        TextSize = RandomGenerator:NextInteger(5, 10),
+        TextSize = rng:NextInteger(5, 10),
         ZIndex = 0,
     }, StarLayer)
 
     table.insert(State.Stars, {
         Object = star,
-        Offset = RandomGenerator:NextNumber(0, 12),
+        Offset = rng:NextNumber(0, 10),
     })
 end
 
--- Starfield is permanent by design; there is no disable toggle.
-
 --============================================================
--- 07. VISUAL OVERLAYS
+-- 08. LOCAL OVERLAYS
 --============================================================
 
 local FOVCircle = New("Frame", {
     Name = "FOVCircle",
-    Size = UDim2.fromOffset(CONFIG.DefaultCircleSize, CONFIG.DefaultCircleSize),
+    Size = UDim2.fromOffset(CONFIG.DefaultFOVCircle, CONFIG.DefaultFOVCircle),
     AnchorPoint = Vector2.new(0.5, 0.5),
     Position = UDim2.fromScale(0.5, 0.5),
     BackgroundTransparency = 1,
     Visible = false,
-    ZIndex = 15,
+    ZIndex = 20,
 }, Screen)
 Corner(FOVCircle, 100)
-Stroke(FOVCircle, COLORS.Bright, 1.4, 0.2)
+Stroke(FOVCircle, COLORS.Bright, 1.5, 0.2)
 State.FOVCircle = FOVCircle
 
 local Crosshair = New("Frame", {
@@ -363,374 +468,134 @@ local Crosshair = New("Frame", {
     Position = UDim2.fromScale(0.5, 0.5),
     BackgroundTransparency = 1,
     Visible = false,
-    ZIndex = 16,
+    ZIndex = 25,
 }, Screen)
 
 New("Frame", {
-    Size = UDim2.fromOffset(2, 22),
-    Position = UDim2.fromOffset(11, 1),
+    Size = UDim2.fromOffset(2, 24),
+    Position = UDim2.fromOffset(11, 0),
     BackgroundColor3 = COLORS.Bright,
     BorderSizePixel = 0,
 }, Crosshair)
 New("Frame", {
-    Size = UDim2.fromOffset(22, 2),
-    Position = UDim2.fromOffset(1, 11),
+    Size = UDim2.fromOffset(24, 2),
+    Position = UDim2.fromOffset(0, 11),
     BackgroundColor3 = COLORS.Bright,
     BorderSizePixel = 0,
 }, Crosshair)
 State.Crosshair = Crosshair
 
 --============================================================
--- 08. CHARACTER AND LOCAL MOVEMENT
---============================================================
-
-local function ClearTrail()
-    if State.Trail then
-        State.Trail:Destroy()
-        State.Trail = nil
-    end
-    for _, attachment in ipairs(State.TrailAttachments) do
-        if attachment and attachment.Parent then
-            attachment:Destroy()
-        end
-    end
-    table.clear(State.TrailAttachments)
-end
-
-local function ApplyTrail(enabled)
-    ClearTrail()
-    if not enabled then
-        return true
-    end
-
-    local root = State.Root
-    if not root or not root.Parent then
-        return false
-    end
-
-    local a0 = New("Attachment", {Position = Vector3.new(0, 1, 0)}, root)
-    local a1 = New("Attachment", {Position = Vector3.new(0, -1, 0)}, root)
-    table.insert(State.TrailAttachments, a0)
-    table.insert(State.TrailAttachments, a1)
-
-    State.Trail = New("Trail", {
-        Attachment0 = a0,
-        Attachment1 = a1,
-        Lifetime = 0.35,
-        MinLength = 0.05,
-        Color = ColorSequence.new(COLORS.Bright, COLORS.DarkRed),
-        LightEmission = 0.45,
-        FaceCamera = true,
-    }, root)
-    return true
-end
-
-local function ApplySpeed()
-    local humanoid = State.Humanoid
-    if not humanoid or not humanoid.Parent then
-        return false
-    end
-
-    if State.Features.speed then
-        humanoid.WalkSpeed = State.SpeedValue
-    elseif State.OriginalWalkSpeed then
-        humanoid.WalkSpeed = State.OriginalWalkSpeed
-    end
-    return true
-end
-
-local function RefreshCharacter(character)
-    ClearTrail()
-    State.Character = character
-    State.Humanoid = nil
-    State.Root = nil
-
-    local humanoid = character:WaitForChild("Humanoid", 10)
-    local root = character:WaitForChild("HumanoidRootPart", 10)
-    if not State.Running or not humanoid or not root then
-        return
-    end
-
-    State.Humanoid = humanoid
-    State.Root = root
-    State.OriginalWalkSpeed = humanoid.WalkSpeed
-    State.OriginalJumpPower = humanoid.JumpPower
-    State.OriginalJumpHeight = humanoid.JumpHeight
-
-    if State.Features.speed then
-        ApplySpeed()
-    end
-    if State.Features.trail then
-        ApplyTrail(true)
-    end
-end
-
-Connect(Player.CharacterAdded, RefreshCharacter)
-if Player.Character then
-    task.spawn(RefreshCharacter, Player.Character)
-end
-
-local function TeleportToSpawn()
-    local character = Player.Character
-    if not character then
-        return false, "PERSONAGEM NÃO ENCONTRADO"
-    end
-
-    local spawnPart = Player.RespawnLocation
-    if not spawnPart or not spawnPart:IsDescendantOf(workspace) then
-        spawnPart = workspace:FindFirstChildWhichIsA("SpawnLocation", true)
-    end
-
-    if not spawnPart then
-        return false, "NENHUM SPAWNLOCATION ENCONTRADO"
-    end
-
-    local root = character:FindFirstChild("HumanoidRootPart")
-    if not root then
-        return false, "ROOT NÃO ENCONTRADO"
-    end
-
-    State.LastPosition = character:GetPivot()
-
-    local destination = spawnPart.CFrame + Vector3.new(0, 4, 0)
-    local ok = pcall(function()
-        character:PivotTo(destination)
-    end)
-
-    if not ok then
-        return false, "NÃO FOI POSSÍVEL TELEPORTAR"
-    end
-
-    return true, "TELEPORTE LOCAL EXECUTADO"
-end
-
-local function ReturnToLastPosition()
-    if not State.LastPosition then
-        return false, "NENHUMA POSIÇÃO SALVA"
-    end
-
-    local character = Player.Character
-    if not character then
-        return false, "PERSONAGEM NÃO ENCONTRADO"
-    end
-
-    local ok = pcall(function()
-        character:PivotTo(State.LastPosition)
-    end)
-
-    if not ok then
-        return false, "NÃO FOI POSSÍVEL RETORNAR"
-    end
-
-    return true, "POSIÇÃO ANTERIOR RESTAURADA"
-end
-
-local function RestoreMovement()
-    local humanoid = State.Humanoid
-    if not humanoid or not humanoid.Parent then
-        return
-    end
-
-    if State.OriginalWalkSpeed then
-        humanoid.WalkSpeed = State.OriginalWalkSpeed
-    end
-    if State.OriginalJumpPower then
-        humanoid.JumpPower = State.OriginalJumpPower
-    end
-    if State.OriginalJumpHeight then
-        humanoid.JumpHeight = State.OriginalJumpHeight
-    end
-end
-
---============================================================
--- 09. ESP PLAYERS - 2D OUTLINE, OPTIONAL THROUGH-WALL MODE
+-- 09. PLAYER ESP OVERLAYS
 --============================================================
 
 local function CreatePlayerESP(player)
-    if player == Player or State.PlayerESP[player] then
+    if player == LocalPlayer or State.PlayerESP[player] then
         return
     end
 
     local holder = New("Frame", {
-        Name = "ESP_" .. tostring(player.UserId),
-        Size = UDim2.fromScale(1, 1),
+        Name = "ESP_" .. player.UserId,
+        Size = UDim2.fromOffset(10, 10),
         BackgroundTransparency = 1,
         Visible = false,
-        ZIndex = 30,
+        ZIndex = 100,
     }, Screen)
 
-    local box = New("Frame", {
-        Name = "Box",
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        Visible = false,
-        ZIndex = 31,
-    }, holder)
-
-    local function edge()
-        return New("Frame", {
+    local edges = {}
+    for i = 1, 4 do
+        edges[i] = New("Frame", {
             BackgroundColor3 = COLORS.Bright,
             BorderSizePixel = 0,
-            ZIndex = 32,
-        }, box)
+            ZIndex = 101,
+        }, holder)
     end
 
-    local top = edge()
-    local bottom = edge()
-    local left = edge()
-    local right = edge()
-
-    local nameLabel = New("TextLabel", {
-        Size = UDim2.fromOffset(180, 18),
+    local info = New("TextLabel", {
+        Size = UDim2.fromOffset(220, 38),
         BackgroundTransparency = 1,
         Text = "",
         TextColor3 = COLORS.White,
-        TextStrokeTransparency = 0.25,
+        TextStrokeTransparency = 0.2,
         Font = Enum.Font.GothamBold,
         TextSize = 10,
         TextXAlignment = Enum.TextXAlignment.Center,
+        TextYAlignment = Enum.TextYAlignment.Bottom,
         Visible = false,
-        ZIndex = 33,
-    }, holder)
-
-    local infoLabel = New("TextLabel", {
-        Size = UDim2.fromOffset(180, 16),
-        BackgroundTransparency = 1,
-        Text = "",
-        TextColor3 = COLORS.White,
-        TextStrokeTransparency = 0.25,
-        Font = Enum.Font.Gotham,
-        TextSize = 9,
-        TextXAlignment = Enum.TextXAlignment.Center,
-        Visible = false,
-        ZIndex = 33,
-    }, holder)
-
-    local healthBack = New("Frame", {
-        Size = UDim2.fromOffset(4, 30),
-        BackgroundColor3 = COLORS.DarkGray,
-        BorderSizePixel = 0,
-        Visible = false,
-        ZIndex = 33,
-    }, holder)
-
-    local healthFill = New("Frame", {
-        Size = UDim2.fromScale(1, 1),
-        AnchorPoint = Vector2.new(0, 1),
-        Position = UDim2.fromScale(0, 1),
-        BackgroundColor3 = COLORS.Green,
-        BorderSizePixel = 0,
-        ZIndex = 34,
-    }, healthBack)
+        ZIndex = 102,
+    }, Screen)
 
     State.PlayerESP[player] = {
         Holder = holder,
-        Box = box,
-        Top = top,
-        Bottom = bottom,
-        Left = left,
-        Right = right,
-        Name = nameLabel,
-        Info = infoLabel,
-        HealthBack = healthBack,
-        HealthFill = healthFill,
+        Edges = edges,
+        Info = info,
     }
 end
 
-local function HidePlayerESP(record)
-    if not record then
-        return
-    end
-    record.Holder.Visible = false
-    record.Box.Visible = false
-    record.Name.Visible = false
-    record.Info.Visible = false
-    record.HealthBack.Visible = false
-end
-
 local function RemovePlayerESP(player)
-    local record = State.PlayerESP[player]
-    if record then
-        if record.Holder then
-            record.Holder:Destroy()
-        end
+    local data = State.PlayerESP[player]
+    if data then
+        if data.Holder then data.Holder:Destroy() end
+        if data.Info then data.Info:Destroy() end
         State.PlayerESP[player] = nil
     end
+
+    local connections = State.PlayerConnections[player]
+    if connections then
+        for _, connection in ipairs(connections) do
+            if connection.Connected then
+                connection:Disconnect()
+            end
+        end
+        State.PlayerConnections[player] = nil
+    end
+
+    State.RoleCache[player] = nil
 end
 
-local function HasAnyESPEnabled()
-    local f = State.Features
-    return f.espBox or f.espName or f.espDistance
-        or f.espHealth
-end
+local ESPRaycastParams = RaycastParams.new()
+ESPRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
+ESPRaycastParams.IgnoreWater = true
 
-local function IsVisibleFromCamera(character, root, camera)
+local function IsCharacterVisible(camera, character, root)
+    -- Administrative through-wall mode is intentionally local to the creator/admin.
+    if State.Features.espThroughWalls and State.IsAdmin then
+        return true
+    end
+
+    ESPRaycastParams.FilterDescendantsInstances = { LocalPlayer.Character }
     local origin = camera.CFrame.Position
-    local direction = root.Position - origin
-    if direction.Magnitude <= 0 then
-        return true
+    local sampleParts = {
+        character:FindFirstChild("Head"),
+        root,
+        character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso"),
+    }
+
+    for _, part in ipairs(sampleParts) do
+        if part and part:IsA("BasePart") then
+            local direction = part.Position - origin
+            local result = workspace:Raycast(origin, direction, ESPRaycastParams)
+            if result == nil or result.Instance:IsDescendantOf(character) then
+                return true
+            end
+        end
     end
 
-    local params = RaycastParams.new()
-    params.FilterType = Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances = {Player.Character}
-    params.IgnoreWater = true
-
-    local ok, result = pcall(function()
-        return workspace:Raycast(origin, direction, params)
-    end)
-
-    if not ok or not result then
-        return true
-    end
-
-    return result.Instance:IsDescendantOf(character)
+    return false
 end
 
-local function UpdateOnePlayerESP(player, record, camera)
-    local f = State.Features
-
-    if not player.Parent then
-        HidePlayerESP(record)
-        return
-    end
-
-    if f.espTeamCheck and Player.Team ~= nil and player.Team == Player.Team then
-        HidePlayerESP(record)
-        return
-    end
-
-    local character = player.Character
-    if not character then
-        HidePlayerESP(record)
-        return
-    end
-
-    local humanoid = character:FindFirstChildOfClass("Humanoid")
-    local root = character:FindFirstChild("HumanoidRootPart")
-    if not humanoid or not root or humanoid.Health <= 0 then
-        HidePlayerESP(record)
-        return
-    end
-
-    -- When ESP THROUGH WALLS is enabled, skip the visibility raycast.
-    -- The 2D ScreenGui overlay is drawn above the 3D world.
-    if not f.espWall and not IsVisibleFromCamera(character, root, camera) then
-        HidePlayerESP(record)
-        return
-    end
-
+local function GetCharacterBounds(character, camera)
     local ok, boxCFrame, boxSize = pcall(function()
         return character:GetBoundingBox()
     end)
-    if not ok then
-        HidePlayerESP(record)
-        return
+
+    if not ok or not boxCFrame or not boxSize then
+        return nil
     end
 
     local minX, minY = math.huge, math.huge
     local maxX, maxY = -math.huge, -math.huge
-    local frontCorners = 0
+    local frontCount = 0
 
     for x = -1, 1, 2 do
         for y = -1, 1, 2 do
@@ -740,23 +605,26 @@ local function UpdateOnePlayerESP(player, record, camera)
                     boxSize.Y * y / 2,
                     boxSize.Z * z / 2
                 ))
-                local point = camera:WorldToViewportPoint(worldPoint)
-                if point.Z > 0 then
-                    frontCorners += 1
-                    minX = math.min(minX, point.X)
-                    minY = math.min(minY, point.Y)
-                    maxX = math.max(maxX, point.X)
-                    maxY = math.max(maxY, point.Y)
+
+                local screenPoint = camera:WorldToViewportPoint(worldPoint)
+                if screenPoint.Z > 0 then
+                    frontCount += 1
+                    minX = math.min(minX, screenPoint.X)
+                    minY = math.min(minY, screenPoint.Y)
+                    maxX = math.max(maxX, screenPoint.X)
+                    maxY = math.max(maxY, screenPoint.Y)
                 end
             end
         end
     end
 
+    if frontCount < 4 then
+        return nil
+    end
+
     local viewport = camera.ViewportSize
-    if frontCorners < 2 or maxX < 0 or maxY < 0
-        or minX > viewport.X or minY > viewport.Y then
-        HidePlayerESP(record)
-        return
+    if maxX < 0 or maxY < 0 or minX > viewport.X or minY > viewport.Y then
+        return nil
     end
 
     minX = math.clamp(minX, 0, viewport.X)
@@ -764,206 +632,763 @@ local function UpdateOnePlayerESP(player, record, camera)
     maxX = math.clamp(maxX, 0, viewport.X)
     maxY = math.clamp(maxY, 0, viewport.Y)
 
-    local width = maxX - minX
-    local height = maxY - minY
-    if width < 2 or height < 2 then
-        HidePlayerESP(record)
-        return
+    if maxX - minX < 2 or maxY - minY < 2 then
+        return nil
     end
 
-    record.Holder.Visible = true
-    record.Box.Visible = f.espBox
-
-    record.Box.Position = UDim2.fromOffset(minX, minY)
-    record.Box.Size = UDim2.fromOffset(width, height)
-
-    if f.espBox then
-        record.Top.Position = UDim2.fromOffset(0, 0)
-        record.Top.Size = UDim2.new(1, 0, 0, 1.5)
-        record.Bottom.Position = UDim2.new(0, 0, 1, -1.5)
-        record.Bottom.Size = UDim2.new(1, 0, 0, 1.5)
-        record.Left.Position = UDim2.fromOffset(0, 0)
-        record.Left.Size = UDim2.new(0, 1.5, 1, 0)
-        record.Right.Position = UDim2.new(1, -1.5, 0, 0)
-        record.Right.Size = UDim2.new(0, 1.5, 1, 0)
-    end
-
-    record.Name.Visible = f.espName
-    if f.espName then
-        record.Name.Text = player.DisplayName
-        record.Name.Position = UDim2.fromOffset(minX - 40, math.max(0, minY - 19))
-        record.Name.Size = UDim2.fromOffset(width + 80, 17)
-    end
-
-    local info = {}
-    if f.espDistance then
-        local localRoot = Player.Character and Player.Character:FindFirstChild("HumanoidRootPart")
-        if localRoot then
-            local distance = (localRoot.Position - root.Position).Magnitude
-            table.insert(info, tostring(math.floor(distance)) .. " studs")
-        end
-    end
-    if f.espHealth then
-        table.insert(info, tostring(math.floor(humanoid.Health)) .. " HP")
-    end
-    record.Info.Visible = #info > 0
-    if #info > 0 then
-        record.Info.Text = table.concat(info, "  |  ")
-        record.Info.Position = UDim2.fromOffset(minX - 40, maxY + 2)
-        record.Info.Size = UDim2.fromOffset(width + 80, 16)
-    end
-
-    record.HealthBack.Visible = f.espHealth
-    if f.espHealth then
-        record.HealthBack.Position = UDim2.fromOffset(minX - 6, minY)
-        record.HealthBack.Size = UDim2.fromOffset(3, height)
-        local ratio = math.clamp(humanoid.Health / math.max(humanoid.MaxHealth, 1), 0, 1)
-        record.HealthFill.Size = UDim2.new(1, 0, ratio, 0)
-        record.HealthFill.BackgroundColor3 = ratio > 0.5 and COLORS.Green or COLORS.Bright
-    end
-
+    return minX, minY, maxX - minX, maxY - minY
 end
 
-local ClearAimTarget
+local function UpdatePlayerESP()
+    if not State.Running then return end
 
-local function UpdateAllPlayerESP()
-    if not HasAnyESPEnabled() then
-        for _, record in pairs(State.PlayerESP) do
-            HidePlayerESP(record)
+    local boxOn = State.Features.espBox
+    local textOn = State.Features.espName
+        or State.Features.espDistance
+        or State.Features.espHealth
+        or State.Features.espRole
+
+    if not boxOn and not textOn then
+        for _, data in pairs(State.PlayerESP) do
+            data.Holder.Visible = false
+            data.Info.Visible = false
         end
         return
     end
 
     local camera = workspace.CurrentCamera
     if not camera then
+        for _, data in pairs(State.PlayerESP) do
+            if data.Holder then data.Holder.Visible = false end
+            if data.Info then data.Info.Visible = false end
+        end
         return
     end
 
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= Player then
-            if not State.PlayerESP[player] then
-                CreatePlayerESP(player)
+    for player, data in pairs(State.PlayerESP) do
+        local character = player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local root = character and character:FindFirstChild("HumanoidRootPart")
+
+        if not character or not humanoid or not root or humanoid.Health <= 0 then
+            data.Holder.Visible = false
+            data.Info.Visible = false
+            continue
+        end
+
+        local x, y, width, height = GetCharacterBounds(character, camera)
+        if not x then
+            data.Holder.Visible = false
+            data.Info.Visible = false
+            continue
+        end
+
+        if not IsCharacterVisible(camera, character, root) then
+            data.Holder.Visible = false
+            data.Info.Visible = false
+            continue
+        end
+
+        if boxOn then
+            local holder = data.Holder
+            holder.Position = UDim2.fromOffset(x, y)
+            holder.Size = UDim2.fromOffset(width, height)
+            holder.Visible = true
+
+            local top, bottom, left, right = table.unpack(data.Edges)
+            top.Position = UDim2.fromOffset(0, 0)
+            top.Size = UDim2.new(1, 0, 0, 2)
+            bottom.Position = UDim2.new(0, 0, 1, -2)
+            bottom.Size = UDim2.new(1, 0, 0, 2)
+            left.Position = UDim2.fromOffset(0, 0)
+            left.Size = UDim2.new(0, 2, 1, 0)
+            right.Position = UDim2.new(1, -2, 0, 0)
+            right.Size = UDim2.new(0, 2, 1, 0)
+        else
+            data.Holder.Visible = false
+        end
+
+        local lines = {}
+        if State.Features.espName then
+            table.insert(lines, player.DisplayName)
+        end
+        if State.Features.espDistance then
+            local distance = (camera.CFrame.Position - root.Position).Magnitude
+            table.insert(lines, string.format("%d studs", math.floor(distance)))
+        end
+        if State.Features.espHealth then
+            table.insert(lines, string.format("HP %d/%d", math.floor(humanoid.Health), math.floor(humanoid.MaxHealth)))
+        end
+        if State.Features.espRole then
+            local roleData = State.RoleCache[player]
+            if roleData and roleData.Expires > os.clock() then
+                table.insert(lines, roleData.Role)
             end
-            local record = State.PlayerESP[player]
-            if record then
-                UpdateOnePlayerESP(player, record, camera)
-            end
+        end
+
+        if #lines > 0 then
+            data.Info.Text = table.concat(lines, "  |  ")
+            data.Info.Position = UDim2.fromOffset(x + width / 2 - 110, math.max(0, y - 23))
+            data.Info.Visible = true
+        else
+            data.Info.Visible = false
         end
     end
 end
 
-Connect(Players.PlayerAdded, function(player)
-    -- Visual record is created only when ESP is first updated.
-end)
-
-Connect(Players.PlayerRemoving, function(player)
-    RemovePlayerESP(player)
-    if State.AimTarget == player then
-        ClearAimTarget("ALVO DESCONECTADO")
-    end
-end)
-
 --============================================================
--- 10. NOTIFICATIONS
+-- 10. ROUND / ROLE DETECTION AND THREE-SECOND ALERT
 --============================================================
 
-local function Notify(message)
-    if not State.Running or not State.Features.notifications then
-        return
-    end
-    if not State.NotificationHolder then
-        return
+local function NormalizeRole(value)
+    if typeof(value) ~= "string" then
+        return nil
     end
 
-    local item = New("Frame", {
-        Size = UDim2.fromOffset(230, 38),
-        BackgroundColor3 = COLORS.Panel2,
-        BackgroundTransparency = 0.05,
-        BorderSizePixel = 0,
-        ZIndex = 500,
-    }, State.NotificationHolder)
-    Corner(item, 6)
-    Stroke(item, COLORS.Red, 1)
+    local role = string.upper(string.gsub(value, "[%s_%-]", ""))
 
-    New("Frame", {
-        Size = UDim2.new(0, 3, 1, -8),
-        Position = UDim2.fromOffset(5, 4),
-        BackgroundColor3 = COLORS.Bright,
-        BorderSizePixel = 0,
-        ZIndex = 501,
-    }, item)
+    if role == "ASSASSINO" or role == "ASSASSIN"
+        or role == "MURDERER" or role == "KILLER"
+        or role == "MURDER" then
+        return "ASSASSINO"
+    end
 
-    local label = MakeLabel(
-        item,
-        tostring(message),
-        UDim2.new(1, -18, 1, 0),
-        UDim2.fromOffset(15, 0),
-        Enum.Font.GothamBold,
-        COLORS.White
+    if role == "SHERIFF" or role == "XERIFE"
+        or role == "POLICE" then
+        return "SHERIFF"
+    end
+
+    return nil
+end
+
+local function RoleFromToolName(toolName)
+    if typeof(toolName) ~= "string" then
+        return nil
+    end
+
+    local name = string.lower(toolName)
+
+    -- Common MM-style tool names. This only reads objects replicated
+    -- to this client in the current experience.
+    if string.find(name, "knife", 1, true)
+        or string.find(name, "faca", 1, true)
+        or string.find(name, "murderer", 1, true) then
+        return "ASSASSINO"
+    end
+
+    if string.find(name, "sheriff", 1, true)
+        or string.find(name, "gun", 1, true)
+        or string.find(name, "pistol", 1, true)
+        or string.find(name, "revolver", 1, true)
+        or string.find(name, "arma", 1, true) then
+        return "SHERIFF"
+    end
+
+    return nil
+end
+
+local ROLE_ATTRIBUTE_NAMES = {
+    "Role", "RoundRole", "PlayerRole", "TeamRole", "MurderRole",
+}
+
+local function GetRoleFromAttributes(instance)
+    if not instance then
+        return nil
+    end
+
+    for _, attributeName in ipairs(ROLE_ATTRIBUTE_NAMES) do
+        local role = NormalizeRole(instance:GetAttribute(attributeName))
+        if role then
+            return role
+        end
+    end
+
+    -- Some experiences replicate role as StringValue instead of an attribute.
+    for _, valueName in ipairs(ROLE_ATTRIBUTE_NAMES) do
+        local valueObject = instance:FindFirstChild(valueName)
+        if valueObject and valueObject:IsA("StringValue") then
+            local role = NormalizeRole(valueObject.Value)
+            if role then
+                return role
+            end
+        end
+    end
+
+    return nil
+end
+
+local function GetReplicatedRole(player)
+    local role = GetRoleFromAttributes(player)
+    if role then return role end
+
+    local character = player.Character
+    role = GetRoleFromAttributes(character)
+    if role then return role end
+
+    local backpack = player:FindFirstChildOfClass("Backpack")
+        or player:FindFirstChild("Backpack")
+    role = GetRoleFromAttributes(backpack)
+    if role then return role end
+
+    -- Team names are another common, explicitly replicated role source.
+    if player.Team then
+        role = NormalizeRole(player.Team.Name)
+        if role then return role end
+    end
+
+    return nil
+end
+
+local function FindRoleInContainer(container)
+    if not container then
+        return nil
+    end
+
+    local role = GetRoleFromAttributes(container)
+    if role then return role end
+
+    for _, child in ipairs(container:GetChildren()) do
+        if child:IsA("Tool") then
+            role = GetRoleFromAttributes(child) or RoleFromToolName(child.Name)
+            if role then
+                return role
+            end
+        end
+    end
+
+    return nil
+end
+
+local function FindEquippedRole(player)
+    local role = GetReplicatedRole(player)
+    if role then
+        return role
+    end
+
+    -- A role tool can remain in Backpack until the player equips it.
+    -- Checking both Character and Backpack catches the role as soon as
+    -- the server replicates the round inventory to this client.
+    local character = player.Character
+    role = FindRoleInContainer(character)
+    if role then return role end
+
+    local backpack = player:FindFirstChildOfClass("Backpack")
+        or player:FindFirstChild("Backpack")
+    role = FindRoleInContainer(backpack)
+    if role then return role end
+
+    return nil
+end
+
+local function ShowRoleAlert(player, role)
+    if not State.Features.roleAlert or not State.RoleAlertFrame then
+        return
+    end
+
+    local slot = State.RoleAlertSlots[role]
+    if not slot then
+        return
+    end
+
+    State.RoleAlertData[role] = {
+        UserId = player.UserId,
+        Name = player.DisplayName,
+    }
+
+    slot.Name.Text = player.DisplayName
+    slot.Avatar.Image = string.format(
+        "rbxthumb://type=AvatarHeadShot&id=%d&w=150&h=150",
+        player.UserId
     )
-    label.TextSize = 9
-    label.ZIndex = 502
 
-    item.BackgroundTransparency = 1
-    label.TextTransparency = 1
-    Tween(item, 0.16, {BackgroundTransparency = 0.05})
-    Tween(label, 0.16, {TextTransparency = 0})
+    State.RoleAlertToken += 1
+    local token = State.RoleAlertToken
 
-    task.delay(2.2, function()
-        if item.Parent then
-            Tween(item, 0.18, {BackgroundTransparency = 1})
-            Tween(label, 0.18, {TextTransparency = 1})
-            task.wait(0.2)
-            if item.Parent then
-                item:Destroy()
+    local frame = State.RoleAlertFrame
+    frame.Visible = true
+    frame.BackgroundTransparency = 1
+
+    if State.RoleAlertStroke then
+        State.RoleAlertStroke.Color = COLORS.Bright
+    end
+
+    Tween(frame, 0.16, {BackgroundTransparency = 0.03})
+
+    -- The same three-second popup contains both role cards. If the second
+    -- role is found shortly after the first, it updates the other card and
+    -- restarts the single popup timer instead of replacing the first card.
+    task.delay(CONFIG.RoleAlertSeconds, function()
+        if State.RoleAlertToken ~= token then return end
+        if frame.Parent then
+            Tween(frame, 0.16, {BackgroundTransparency = 1})
+            task.wait(0.18)
+            if State.RoleAlertToken == token and frame.Parent then
+                frame.Visible = false
             end
         end
     end)
 end
 
+local function ClearRoleCache()
+    table.clear(State.RoleCache)
+    table.clear(State.RoleAlertData)
+
+    State.RoleAlertToken += 1
+
+    if State.RoleAlertFrame and State.RoleAlertFrame.Parent then
+        State.RoleAlertFrame.Visible = false
+    end
+
+    for _, slot in pairs(State.RoleAlertSlots) do
+        if slot.Name then slot.Name.Text = "AGUARDANDO..." end
+        if slot.Avatar then slot.Avatar.Image = "" end
+    end
+end
+
+local function ReadRoundAttribute(attributeName)
+    local value = ReplicatedStorage:GetAttribute(attributeName)
+    if value == nil then
+        value = workspace:GetAttribute(attributeName)
+    end
+    return value
+end
+
+local function InterpretRoundActive()
+    local boolNames = {"RoundActive", "InRound", "MatchActive", "IsRoundActive"}
+    for _, name in ipairs(boolNames) do
+        local value = ReadRoundAttribute(name)
+        if typeof(value) == "boolean" then
+            return value, true
+        end
+    end
+
+    local stateNames = {"RoundState", "MatchState", "GameState"}
+    for _, name in ipairs(stateNames) do
+        local value = ReadRoundAttribute(name)
+        if typeof(value) == "string" then
+            local normalized = string.lower(value)
+            if normalized == "active" or normalized == "playing"
+                or normalized == "started" or normalized == "inround"
+                or normalized == "in round" or normalized == "live"
+                or normalized == "round" then
+                return true, true
+            end
+            if normalized == "lobby" or normalized == "intermission"
+                or normalized == "waiting" or normalized == "ended"
+                or normalized == "end" or normalized == "betweenrounds" then
+                return false, true
+            end
+        end
+    end
+
+    return nil, false
+end
+
+local function CheckRoundState()
+    local roundId = ReadRoundAttribute("RoundId")
+        or ReadRoundAttribute("RoundID")
+        or ReadRoundAttribute("MatchId")
+
+    local roundActive, trackingAvailable = InterpretRoundActive()
+    State.RoundTrackingAvailable = trackingAvailable or roundId ~= nil
+
+    if State.LastRoundId ~= nil and roundId ~= nil
+        and roundId ~= State.LastRoundId then
+        ClearRoleCache()
+    end
+
+    if State.LastRoundActive == true and roundActive == false then
+        ClearRoleCache()
+    end
+
+    if roundId ~= nil then
+        State.LastRoundId = roundId
+    end
+    if roundActive ~= nil then
+        State.LastRoundActive = roundActive
+    end
+
+    return roundActive
+end
+
+local function CheckPlayerRole(player)
+    if not State.IsAdmin or not player or player == LocalPlayer then
+        return
+    end
+
+    if not State.RoleAlertFrame then
+        return
+    end
+
+    local roundActive = CheckRoundState()
+    if roundActive == false then
+        return
+    end
+
+    local now = os.clock()
+    local cached = State.RoleCache[player]
+
+    if cached and cached.Expires and cached.Expires <= now then
+        State.RoleCache[player] = nil
+        cached = nil
+    end
+
+    local role = FindEquippedRole(player)
+    if role and (not cached or cached.Role ~= role) then
+        local expires = State.RoundTrackingAvailable
+            and roundActive == true
+            and math.huge
+            or (now + CONFIG.RoleMemorySeconds)
+
+        State.RoleCache[player] = {
+            Role = role,
+            Expires = expires,
+            RoundId = State.LastRoundId,
+        }
+
+        ShowRoleAlert(player, role)
+    end
+end
+
+local function ScanRoles()
+    if not State.IsAdmin then return end
+
+    local roundActive = CheckRoundState()
+    if roundActive == false then
+        return
+    end
+
+    for _, player in ipairs(Players:GetPlayers()) do
+        CheckPlayerRole(player)
+    end
+end
+
 --============================================================
--- 10A. AIMBOT / MOUSE 2 TARGET LOCK
+-- 11. UI HIDING / RESTORATION
 --============================================================
 
-local function GetPlayerUnderCursor()
+local CORE_GUI_TYPES = {
+    Enum.CoreGuiType.Backpack,
+    Enum.CoreGuiType.Chat,
+    Enum.CoreGuiType.Health,
+    Enum.CoreGuiType.PlayerList,
+    Enum.CoreGuiType.EmotesMenu,
+}
+
+local function HideGameUIs(enabled)
+    if enabled then
+        for _, coreType in ipairs(CORE_GUI_TYPES) do
+            local ok, current = pcall(function()
+                return StarterGui:GetCoreGuiEnabled(coreType)
+            end)
+            if ok then
+                State.CoreGuiStates[coreType] = current
+                pcall(function()
+                    StarterGui:SetCoreGuiEnabled(coreType, false)
+                end)
+            end
+        end
+
+        for _, gui in ipairs(PlayerGui:GetChildren()) do
+            if gui:IsA("ScreenGui") and gui ~= Screen then
+                if State.HiddenScreenGuis[gui] == nil then
+                    State.HiddenScreenGuis[gui] = gui.Enabled
+                end
+                gui.Enabled = false
+            end
+        end
+
+        if not State.HideGuiConnection then
+            State.HideGuiConnection = PlayerGui.ChildAdded:Connect(function(child)
+                if State.Features.hideUIs and child:IsA("ScreenGui") and child ~= Screen then
+                    State.HiddenScreenGuis[child] = child.Enabled
+                    child.Enabled = false
+                end
+            end)
+        end
+    else
+        for coreType, wasEnabled in pairs(State.CoreGuiStates) do
+            pcall(function()
+                StarterGui:SetCoreGuiEnabled(coreType, wasEnabled)
+            end)
+        end
+        table.clear(State.CoreGuiStates)
+
+        for gui, wasEnabled in pairs(State.HiddenScreenGuis) do
+            if gui and gui.Parent then
+                gui.Enabled = wasEnabled
+            end
+        end
+        table.clear(State.HiddenScreenGuis)
+
+        if State.HideGuiConnection then
+            State.HideGuiConnection:Disconnect()
+            State.HideGuiConnection = nil
+        end
+    end
+end
+
+--============================================================
+-- 12. MOVEMENT: SPEED / FLY / NOCLIP / GODMODE / SPAWN
+--============================================================
+
+local function RestoreSpeed()
+    if State.Humanoid and State.Humanoid.Parent and State.OriginalWalkSpeed then
+        State.Humanoid.WalkSpeed = State.OriginalWalkSpeed
+    end
+end
+
+local function SetSpeed(enabled)
+    if not State.IsAdmin then return false end
+    if not State.Humanoid then return false end
+
+    if enabled then
+        State.Humanoid.WalkSpeed = State.SpeedValue
+    else
+        RestoreSpeed()
+    end
+    return true
+end
+
+local function StopFly()
+    if State.FlyVelocity then
+        State.FlyVelocity:Destroy()
+        State.FlyVelocity = nil
+    end
+    if State.FlyOrientation then
+        State.FlyOrientation:Destroy()
+        State.FlyOrientation = nil
+    end
+    if State.FlyAttachment then
+        State.FlyAttachment:Destroy()
+        State.FlyAttachment = nil
+    end
+end
+
+local function StartFly()
+    if not State.IsAdmin or not State.Root or not State.Root.Parent then
+        return false
+    end
+
+    StopFly()
+
+    local attachment = New("Attachment", {
+        Name = "CosmicFlyAttachment",
+    }, State.Root)
+
+    local velocity = New("LinearVelocity", {
+        Name = "CosmicFlyVelocity",
+        Attachment0 = attachment,
+        RelativeTo = Enum.ActuatorRelativeTo.World,
+        MaxForce = 1000000,
+        VectorVelocity = Vector3.zero,
+    }, State.Root)
+
+    local orientation = New("AlignOrientation", {
+        Name = "CosmicFlyOrientation",
+        Attachment0 = attachment,
+        Mode = Enum.OrientationAlignmentMode.OneAttachment,
+        MaxTorque = 1000000,
+        Responsiveness = 12,
+    }, State.Root)
+
+    State.FlyAttachment = attachment
+    State.FlyVelocity = velocity
+    State.FlyOrientation = orientation
+
+    return true
+end
+
+local function RestoreNoclip()
+    for part, oldValue in pairs(State.NoclipOriginal) do
+        if part and part.Parent then
+            part.CanCollide = oldValue
+        end
+    end
+    table.clear(State.NoclipOriginal)
+end
+
+local function SetNoclip(enabled)
+    if not State.IsAdmin then return false end
+    local character = State.Character
+    if not character or not character.Parent then return false end
+
+    if not enabled then
+        if State.NoclipConnection then
+            State.NoclipConnection:Disconnect()
+            State.NoclipConnection = nil
+        end
+        RestoreNoclip()
+        return true
+    end
+
+    -- Cache original collision state once; do not rescan the character every frame.
+    for _, part in ipairs(character:GetDescendants()) do
+        if part:IsA("BasePart") then
+            if State.NoclipOriginal[part] == nil then
+                State.NoclipOriginal[part] = part.CanCollide
+            end
+            part.CanCollide = false
+        end
+    end
+
+    if State.NoclipConnection then
+        State.NoclipConnection:Disconnect()
+        State.NoclipConnection = nil
+    end
+
+    State.NoclipConnection = character.DescendantAdded:Connect(function(part)
+        if State.Running and State.Features.noclip and part:IsA("BasePart") then
+            if State.NoclipOriginal[part] == nil then
+                State.NoclipOriginal[part] = part.CanCollide
+            end
+            part.CanCollide = false
+        end
+    end)
+
+    return true
+end
+
+local function ApplyGodmode(enabled)
+    if not State.IsAdmin or not State.Humanoid then return false end
+
+    local humanoid = State.Humanoid
+    if enabled then
+        if State.OriginalMaxHealth == nil then
+            State.OriginalMaxHealth = humanoid.MaxHealth
+        end
+        humanoid.MaxHealth = 1000000
+        humanoid.Health = humanoid.MaxHealth
+    else
+        if State.OriginalMaxHealth then
+            humanoid.MaxHealth = State.OriginalMaxHealth
+            humanoid.Health = math.min(humanoid.Health, humanoid.MaxHealth)
+        end
+        State.OriginalMaxHealth = nil
+    end
+
+    return true
+end
+
+local function ApplyTrail(enabled)
+    if State.TrailObject then
+        State.TrailObject:Destroy()
+        State.TrailObject = nil
+    end
+
+    for _, attachment in ipairs(State.TrailAttachments) do
+        if attachment and attachment.Parent then attachment:Destroy() end
+    end
+    table.clear(State.TrailAttachments)
+
+    if not enabled then return true end
+    if not State.Root or not State.Root.Parent then return false end
+
+    local a0 = New("Attachment", {Position = Vector3.new(0, 1, 0)}, State.Root)
+    local a1 = New("Attachment", {Position = Vector3.new(0, -1, 0)}, State.Root)
+    table.insert(State.TrailAttachments, a0)
+    table.insert(State.TrailAttachments, a1)
+
+    State.TrailObject = New("Trail", {
+        Attachment0 = a0,
+        Attachment1 = a1,
+        Lifetime = 0.35,
+        Color = ColorSequence.new(COLORS.Bright, COLORS.DarkRed),
+        LightEmission = 0.55,
+        FaceCamera = true,
+    }, State.Root)
+
+    return true
+end
+
+local function TeleportToSpawn()
+    if not State.IsAdmin then
+        return false
+    end
+
+    local character = LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not root then return false end
+
+    local nearestSpawn = nil
+    local nearestDistance = math.huge
+
+    for _, object in ipairs(workspace:GetDescendants()) do
+        if object:IsA("SpawnLocation") then
+            local distance = (root.Position - object.Position).Magnitude
+            if distance < nearestDistance then
+                nearestDistance = distance
+                nearestSpawn = object
+            end
+        end
+    end
+
+    if not nearestSpawn then
+        return false
+    end
+
+    State.PreviousPosition = root.CFrame
+    character:PivotTo(nearestSpawn.CFrame + Vector3.new(0, 4, 0))
+    return true
+end
+
+local function ReturnToPreviousPosition()
+    if not State.IsAdmin or not State.PreviousPosition then
+        return false
+    end
+
+    local character = LocalPlayer.Character
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+    if not root then return false end
+
+    character:PivotTo(State.PreviousPosition)
+    State.PreviousPosition = nil
+    return true
+end
+
+--============================================================
+-- 13. AIM ASSIST: HOLD RIGHT MOUSE BUTTON
+--============================================================
+
+local AimRaycastParams = RaycastParams.new()
+AimRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
+AimRaycastParams.IgnoreWater = true
+
+local function IsTargetVisible(camera, character, root)
+    AimRaycastParams.FilterDescendantsInstances = {LocalPlayer.Character}
+    local direction = root.Position - camera.CFrame.Position
+    local result = workspace:Raycast(camera.CFrame.Position, direction, AimRaycastParams)
+    return result == nil or result.Instance:IsDescendantOf(character)
+end
+
+local function FindAimTarget()
     local camera = workspace.CurrentCamera
-    if not camera then
-        return nil
-    end
+    if not camera then return nil end
 
-    local inset = GuiService:GetGuiInset()
-    local mouse = UIS:GetMouseLocation() - inset
+    local mousePosition
+    if UserInputService.MouseBehavior == Enum.MouseBehavior.LockCenter then
+        mousePosition = camera.ViewportSize / 2
+    else
+        local inset = GuiService:GetGuiInset()
+        local rawMouse = UserInputService:GetMouseLocation()
+        mousePosition = Vector2.new(rawMouse.X - inset.X, rawMouse.Y - inset.Y)
+    end
     local bestPlayer = nil
-    local bestDistance = CONFIG.AimSelectionRadius
+    local bestDistance = CONFIG.AimRadius
 
-    -- If the visual FOV is enabled, use its radius for target selection.
-    if State.Features.fovCircle and State.FOVCircle then
-        bestDistance = math.max(30, State.FOVCircle.AbsoluteSize.X * 0.5)
-    end
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player ~= LocalPlayer then
+            local character = player.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            local root = character and (character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart"))
 
-    for _, candidate in ipairs(Players:GetPlayers()) do
-        if candidate ~= Player and candidate.Parent then
-            local sameTeam = State.Features.espTeamCheck
-                and Player.Team ~= nil
-                and candidate.Team == Player.Team
-
-            if not sameTeam then
-                local character = candidate.Character
-                local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-                local part = character and (character:FindFirstChild("Head")
-                    or character:FindFirstChild("HumanoidRootPart"))
-
-                if part and humanoid and humanoid.Health > 0 then
-                    local point, onScreen = camera:WorldToViewportPoint(part.Position)
-                    if onScreen and point.Z > 0 then
-                        local distance = (
-                            Vector2.new(point.X, point.Y) - mouse
-                        ).Magnitude
-
-                        if distance < bestDistance then
-                            bestDistance = distance
-                            bestPlayer = candidate
-                        end
+            if humanoid and humanoid.Health > 0 and root then
+                local screenPoint, onScreen = camera:WorldToViewportPoint(root.Position)
+                if onScreen and screenPoint.Z > 0 and IsTargetVisible(camera, character, root) then
+                    local distance = (Vector2.new(screenPoint.X, screenPoint.Y) - mousePosition).Magnitude
+                    if distance < bestDistance then
+                        bestDistance = distance
+                        bestPlayer = player
                     end
                 end
             end
@@ -973,210 +1398,397 @@ local function GetPlayerUnderCursor()
     return bestPlayer
 end
 
-ClearAimTarget = function(message)
-    State.AimTarget = nil
-    if message then
-        Notify(message)
-    end
-end
-
-local function ToggleAimBot()
-    if not State.Features.aimbot then
-        return
-    end
-
-    -- M2 alternates between locking and releasing.
-    if State.AimTarget then
-        ClearAimTarget("AIMBOT DESATIVADO")
-        return
-    end
-
-    local target = GetPlayerUnderCursor()
-    if not target then
-        Notify("APONTE PARA UM JOGADOR E PRESSIONE M2")
-        return
-    end
-
-    State.AimTarget = target
-    Notify("AIMBOT: " .. target.DisplayName)
-end
-
-local function UpdateAimBot(deltaTime)
-    if not State.Features.aimbot or not State.AimTarget then
-        return
-    end
-
-    local target = State.AimTarget
-    if not target.Parent then
-        ClearAimTarget("ALVO DESCONECTADO")
-        return
-    end
-
-    local character = target.Character
-    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-    local part = character and (character:FindFirstChild("Head")
-        or character:FindFirstChild("HumanoidRootPart"))
-
-    if not part or not humanoid or humanoid.Health <= 0 then
-        ClearAimTarget("ALVO INDISPONÍVEL")
+local function UpdateAimAssist(deltaTime)
+    if not State.Features.aimAssist or not State.AimHeld or not State.IsAdmin then
+        State.CurrentAimTarget = nil
         return
     end
 
     local camera = workspace.CurrentCamera
-    if not camera then
+    if not camera then return end
+
+    local target = State.CurrentAimTarget
+    local targetCharacter = target and target.Character
+    local targetHumanoid = targetCharacter and targetCharacter:FindFirstChildOfClass("Humanoid")
+    local targetRoot = targetCharacter and (targetCharacter:FindFirstChild("Head") or targetCharacter:FindFirstChild("HumanoidRootPart"))
+
+    if not target or not target.Parent or not targetHumanoid or targetHumanoid.Health <= 0 or not targetRoot then
+        target = FindAimTarget()
+        State.CurrentAimTarget = target
+    end
+
+    if not target then return end
+
+    local character = target.Character
+    local head = character and (character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart"))
+    if not head then
+        State.CurrentAimTarget = nil
         return
     end
 
-    local origin = camera.CFrame.Position
-    local desired = CFrame.lookAt(origin, part.Position)
-    local alpha = math.clamp(deltaTime * CONFIG.AimSmoothness, 0, 1)
+    if not IsTargetVisible(camera, character, head) then
+        State.CurrentAimTarget = nil
+        return
+    end
 
+    -- Keeps the current camera type; works with Shift Lock camera mode.
+    local origin = camera.CFrame.Position
+    local desired = CFrame.lookAt(origin, head.Position)
+    local alpha = math.clamp(deltaTime / math.max(CONFIG.AimSmoothness, 0.01), 0, 1)
     camera.CFrame = camera.CFrame:Lerp(desired, alpha)
 end
 
 --============================================================
--- 10B. HIDE GAME UIS (PRESERVE COSMIC DEMON)
+-- 14. CHARACTER / PLAYER EVENTS
 --============================================================
 
-local CORE_GUI_TYPES = {
-    Enum.CoreGuiType.Backpack,
-    Enum.CoreGuiType.Health,
-    Enum.CoreGuiType.PlayerList,
-    Enum.CoreGuiType.Chat,
-    Enum.CoreGuiType.EmotesMenu,
-}
+local function RefreshCharacter(character)
+    State.Character = character
+    State.Humanoid = nil
+    State.Root = nil
 
-local function HideOneGameGui(gui)
-    if not gui or gui == Screen or not gui:IsA("ScreenGui") then
-        return
+    StopFly()
+    if State.NoclipConnection then
+        State.NoclipConnection:Disconnect()
+        State.NoclipConnection = nil
     end
+    RestoreNoclip()
 
-    if State.HiddenScreenGuis[gui] == nil then
-        State.HiddenScreenGuis[gui] = gui.Enabled
+    local humanoid = character:WaitForChild("Humanoid", 10)
+    local root = character:WaitForChild("HumanoidRootPart", 10)
+    if not State.Running or not humanoid or not root then return end
+
+    State.Humanoid = humanoid
+    State.Root = root
+    State.OriginalWalkSpeed = humanoid.WalkSpeed
+    State.OriginalJumpPower = humanoid.JumpPower
+    State.OriginalJumpHeight = humanoid.JumpHeight
+    State.OriginalMaxHealth = humanoid.MaxHealth
+
+    if State.Features.speed then
+        SetSpeed(true)
     end
-
-    gui.Enabled = false
-end
-
-local function SetGameUIsHidden(enabled)
-    if enabled then
-        for _, gui in ipairs(PlayerGui:GetChildren()) do
-            HideOneGameGui(gui)
-        end
-
-        for _, coreType in ipairs(CORE_GUI_TYPES) do
-            if State.CoreGuiStates[coreType] == nil then
-                local ok, wasEnabled = pcall(function()
-                    return StarterGui:GetCoreGuiEnabled(coreType)
-                end)
-                if ok then
-                    State.CoreGuiStates[coreType] = wasEnabled
-                end
-            end
-
-            pcall(function()
-                StarterGui:SetCoreGuiEnabled(coreType, false)
-            end)
-        end
-    else
-        for gui, wasEnabled in pairs(State.HiddenScreenGuis) do
-            if gui and gui.Parent then
-                gui.Enabled = wasEnabled
-            end
-        end
-        table.clear(State.HiddenScreenGuis)
-
-        for coreType, wasEnabled in pairs(State.CoreGuiStates) do
-            pcall(function()
-                StarterGui:SetCoreGuiEnabled(coreType, wasEnabled)
-            end)
-        end
-        table.clear(State.CoreGuiStates)
+    if State.Features.fly then
+        StartFly()
+    end
+    if State.Features.noclip then
+        SetNoclip(true)
+    end
+    if State.Features.trail then
+        ApplyTrail(true)
+    end
+    if State.Features.godmode then
+        ApplyGodmode(true)
     end
 end
 
--- Also hide game ScreenGuis that are added while HIDE UIS is enabled.
-State.HideGuiConnection = Connect(PlayerGui.ChildAdded, function(gui)
-    if State.Features.hideUIs then
-        task.defer(function()
-            if State.Running and State.Features.hideUIs then
-                HideOneGameGui(gui)
+Connect(LocalPlayer.CharacterAdded, RefreshCharacter)
+if LocalPlayer.Character then
+    task.spawn(RefreshCharacter, LocalPlayer.Character)
+end
+
+local function RegisterPlayer(player)
+    if player == LocalPlayer then return end
+    CreatePlayerESP(player)
+
+    local function WatchRoleContainer(container)
+        if not container then return end
+
+        ConnectPlayer(player, container.ChildAdded, function(child)
+            if child:IsA("Tool") then
+                task.defer(CheckPlayerRole, player)
             end
         end)
-    end
-end)
 
---============================================================
--- 11. FEATURE ACTIONS
---============================================================
-
-local function ApplyFeature(id, enabled)
-    if id == "espBox" or id == "espName" or id == "espDistance"
-        or id == "espHealth" or id == "espWall" or id == "espTeamCheck" then
-        UpdateAllPlayerESP()
-        return true
+        for _, child in ipairs(container:GetChildren()) do
+            if child:IsA("Tool") then
+                task.defer(CheckPlayerRole, player)
+                break
+            end
+        end
     end
 
-    if id == "aimbot" then
-        if not enabled then
-            ClearAimTarget("AIMBOT DESATIVADO")
-        else
-            Notify("AIMBOT ATIVO: M2 PARA TRAVAR / SOLTAR")
+    local function WatchCharacter(character)
+        local data = State.PlayerESP[player]
+        if data then
+            data.Holder.Visible = false
+            data.Info.Visible = false
+        end
+
+        WatchRoleContainer(character)
+        task.defer(CheckPlayerRole, player)
+    end
+
+    local function WatchBackpack(backpack)
+        WatchRoleContainer(backpack)
+        task.defer(CheckPlayerRole, player)
+    end
+
+    ConnectPlayer(player, player.CharacterAdded, WatchCharacter)
+
+    -- Backpack may be created after the player joins or after a respawn.
+    ConnectPlayer(player, player.ChildAdded, function(child)
+        if child:IsA("Backpack") or child.Name == "Backpack" then
+            WatchBackpack(child)
+        end
+    end)
+
+    local backpack = player:FindFirstChildOfClass("Backpack")
+        or player:FindFirstChild("Backpack")
+    if backpack then
+        WatchBackpack(backpack)
+    end
+
+    if player.Character then
+        WatchCharacter(player.Character)
+    end
+
+    for _, attributeName in ipairs(ROLE_ATTRIBUTE_NAMES) do
+        ConnectPlayer(player, player:GetAttributeChangedSignal(attributeName), function()
+            task.defer(CheckPlayerRole, player)
+        end)
+    end
+
+    -- Role changes replicated through Team also trigger immediate detection.
+    ConnectPlayer(player, player:GetPropertyChangedSignal("Team"), function()
+        task.defer(CheckPlayerRole, player)
+    end)
+end
+
+for _, player in ipairs(Players:GetPlayers()) do
+    RegisterPlayer(player)
+end
+
+Connect(Players.PlayerAdded, RegisterPlayer)
+Connect(Players.PlayerRemoving, RemovePlayerESP)
+
+--============================================================
+-- 15. NOTIFICATIONS
+--============================================================
+
+local NotificationHolder = New("Frame", {
+    Size = UDim2.fromOffset(250, 200),
+    Position = UDim2.new(1, -260, 0, 70),
+    BackgroundTransparency = 1,
+    ZIndex = 500,
+}, Screen)
+
+State.NotificationHolder = NotificationHolder
+
+New("UIListLayout", {
+    Padding = UDim.new(0, 6),
+    HorizontalAlignment = Enum.HorizontalAlignment.Right,
+    SortOrder = Enum.SortOrder.LayoutOrder,
+}, NotificationHolder)
+
+local function Notify(message)
+    if not State.Running or not State.Features.notifications then return end
+
+    local item = New("Frame", {
+        Size = UDim2.fromOffset(238, 40),
+        BackgroundColor3 = COLORS.Panel2,
+        BackgroundTransparency = 0.04,
+        BorderSizePixel = 0,
+        ZIndex = 501,
+    }, NotificationHolder)
+    Corner(item, 6)
+    Stroke(item, COLORS.Red, 1)
+
+    New("Frame", {
+        Size = UDim2.new(0, 3, 1, -8),
+        Position = UDim2.fromOffset(5, 4),
+        BackgroundColor3 = COLORS.Bright,
+        BorderSizePixel = 0,
+        ZIndex = 502,
+    }, item)
+
+    local text = Label(item, message, UDim2.new(1, -22, 1, 0), UDim2.fromOffset(15, 0), Enum.Font.GothamBold, COLORS.White)
+    text.TextSize = 9
+    text.ZIndex = 503
+
+    item.BackgroundTransparency = 1
+    text.TextTransparency = 1
+    Tween(item, 0.14, {BackgroundTransparency = 0.04})
+    Tween(text, 0.14, {TextTransparency = 0})
+
+    task.delay(2.5, function()
+        if item.Parent then
+            Tween(item, 0.16, {BackgroundTransparency = 1})
+            Tween(text, 0.16, {TextTransparency = 1})
+            task.wait(0.18)
+            if item.Parent then item:Destroy() end
+        end
+    end)
+end
+
+--============================================================
+-- 16. ROLE ALERT GUI - BOTH ROUND ROLES
+--============================================================
+
+local RoleAlertFrame = New("Frame", {
+    Name = "RoleAlert",
+    Size = UDim2.fromOffset(450, 112),
+    AnchorPoint = Vector2.new(0.5, 0),
+    Position = UDim2.new(0.5, 0, 0, 66),
+    BackgroundColor3 = COLORS.Panel,
+    BackgroundTransparency = 0.03,
+    Visible = false,
+    ZIndex = 600,
+}, Screen)
+Corner(RoleAlertFrame, 9)
+local roleStroke = Stroke(RoleAlertFrame, COLORS.Bright, 1.4)
+State.RoleAlertStroke = roleStroke
+
+local alertHeader = Label(
+    RoleAlertFrame,
+    "ROUND ROLES DETECTED",
+    UDim2.new(1, -20, 0, 20),
+    UDim2.fromOffset(10, 4),
+    Enum.Font.GothamBlack,
+    COLORS.White
+)
+alertHeader.TextSize = 9
+alertHeader.TextXAlignment = Enum.TextXAlignment.Center
+alertHeader.ZIndex = 601
+
+local function CreateRoleSlot(roleName, xPosition, accent)
+    local card = New("Frame", {
+        Name = roleName .. "Slot",
+        Size = UDim2.fromOffset(212, 76),
+        Position = UDim2.fromOffset(xPosition, 29),
+        BackgroundColor3 = COLORS.Panel2,
+        BorderSizePixel = 0,
+        ZIndex = 601,
+    }, RoleAlertFrame)
+    Corner(card, 7)
+    Stroke(card, accent, 0.8)
+
+    local avatar = New("ImageLabel", {
+        Name = "Avatar",
+        Size = UDim2.fromOffset(56, 56),
+        Position = UDim2.fromOffset(8, 10),
+        BackgroundColor3 = COLORS.Background,
+        Image = "",
+        ScaleType = Enum.ScaleType.Crop,
+        ZIndex = 602,
+    }, card)
+    Corner(avatar, 7)
+
+    local title = Label(
+        card,
+        roleName,
+        UDim2.new(1, -77, 0, 22),
+        UDim2.fromOffset(72, 9),
+        Enum.Font.GothamBlack,
+        accent
+    )
+    title.TextSize = 11
+    title.ZIndex = 603
+
+    local playerName = Label(
+        card,
+        "AGUARDANDO...",
+        UDim2.new(1, -77, 0, 28),
+        UDim2.fromOffset(72, 32),
+        Enum.Font.GothamBold,
+        COLORS.White
+    )
+    playerName.TextSize = 9
+    playerName.TextTruncate = Enum.TextTruncate.AtEnd
+    playerName.ZIndex = 603
+
+    return {
+        Card = card,
+        Avatar = avatar,
+        Title = title,
+        Name = playerName,
+    }
+end
+
+State.RoleAlertSlots.ASSASSINO = CreateRoleSlot(
+    "ASSASSINO",
+    9,
+    COLORS.Bright
+)
+
+State.RoleAlertSlots.SHERIFF = CreateRoleSlot(
+    "SHERIFF",
+    229,
+    COLORS.Gold
+)
+
+State.RoleAlertFrame = RoleAlertFrame
+
+--============================================================
+-- 17. UI / FEATURE STATE
+--============================================================
+
+local function SetFeature(id, enabled)
+    if not State.IsAdmin and (
+        id == "aimAssist" or id == "espThroughWalls" or id == "speed"
+        or id == "fly" or id == "noclip" or id == "godmode"
+    ) then
+        Notify("FUNÇÃO ADMINISTRATIVA: SOMENTE NO SEU JOGO")
+        return false
+    end
+
+    local old = State.Features[id]
+    State.Features[id] = enabled
+
+    local ok, result = pcall(function()
+        if id == "aimAssist" then
+            if not enabled then
+                State.AimHeld = false
+                State.CurrentAimTarget = nil
+            end
+        elseif id == "hideUIs" then
+            HideGameUIs(enabled)
+        elseif id == "fovCircle" then
+            FOVCircle.Visible = enabled
+        elseif id == "crosshair" then
+            Crosshair.Visible = enabled
+        elseif id == "speed" then
+            if not SetSpeed(enabled) then return false end
+        elseif id == "fly" then
+            if enabled then
+                if not StartFly() then return false end
+            else
+                StopFly()
+            end
+        elseif id == "noclip" then
+            if not SetNoclip(enabled) then return false end
+        elseif id == "godmode" then
+            if not ApplyGodmode(enabled) then return false end
+        elseif id == "trail" then
+            if not ApplyTrail(enabled) then return false end
+        elseif id == "compact" then
+            local width = enabled and CONFIG.CompactWidth or CONFIG.Width
+            local height = enabled and CONFIG.CompactHeight or CONFIG.Height
+            Tween(State.Main, 0.2, {Size = UDim2.fromOffset(width, height)})
+        elseif id == "roleAlert" then
+            if not enabled then
+                RoleAlertFrame.Visible = false
+            elseif not State.IsAdmin then
+                return false
+            end
         end
         return true
-    end
+    end)
 
-    if id == "hideUIs" then
-        SetGameUIsHidden(enabled)
-        return true
-    end
-
-    if id == "fovCircle" then
-        FOVCircle.Visible = enabled
-        return true
-    end
-
-    if id == "crosshair" then
-        Crosshair.Visible = enabled
-        return true
-    end
-
-    if id == "speed" then
-        return ApplySpeed()
-    end
-
-    if id == "trail" then
-        return ApplyTrail(enabled)
-    end
-
-    if id == "practiceMode" then
-        Notify(enabled and "MODO DE TREINO ATIVADO" or "MODO DE TREINO DESATIVADO")
-        return true
-    end
-
-    if id == "compact" and State.Main then
-        local width = enabled and CONFIG.CompactWidth or CONFIG.Width
-        local height = enabled and CONFIG.CompactHeight or CONFIG.Height
-        Tween(State.Main, 0.2, {Size = UDim2.fromOffset(width, height)})
-        return true
+    if not ok or result == false then
+        State.Features[id] = old
+        return false
     end
 
     return true
 end
 
 --============================================================
--- 12. UI BUILDERS
+-- 18. UI BUILD HELPERS
 --============================================================
 
 local function CreateSectionLabel(parent, text)
-    local label = MakeLabel(
-        parent,
-        text,
-        UDim2.new(1, -8, 0, 22),
-        UDim2.fromOffset(0, 0),
-        Enum.Font.GothamBold,
-        COLORS.Bright
-    )
+    local label = Label(parent, text, UDim2.new(1, -8, 0, 22), UDim2.fromOffset(0, 0), Enum.Font.GothamBold, COLORS.Bright)
     label.TextSize = 9
     return label
 end
@@ -1192,7 +1804,8 @@ local function CreateActionButton(parent, text, callback)
         AutoButtonColor = false,
     }, parent)
     Corner(button, 6)
-    Stroke(button, COLORS.DarkRed, 0.8)
+    Stroke(button, COLORS.DarkRed, 0.7)
+
     Connect(button.MouseEnter, function()
         Tween(button, 0.12, {BackgroundColor3 = COLORS.DarkRed})
     end)
@@ -1212,30 +1825,16 @@ local function CreateToggleRow(parent, feature)
     Corner(row, 6)
     local rowStroke = Stroke(row, COLORS.DarkGray, 0.7)
 
-    local title = MakeLabel(
-        row,
-        feature.Name,
-        UDim2.new(1, -85, 0, 20),
-        UDim2.fromOffset(10, 3),
-        Enum.Font.GothamBold,
-        COLORS.White
-    )
+    local title = Label(row, feature.Name, UDim2.new(1, -105, 0, 20), UDim2.fromOffset(10, 3), Enum.Font.GothamBold, COLORS.White)
     title.TextSize = 9
 
-    local description = MakeLabel(
-        row,
-        feature.Description,
-        UDim2.new(1, -85, 0, 15),
-        UDim2.fromOffset(10, 25),
-        Enum.Font.Gotham,
-        COLORS.Gray
-    )
-    description.TextSize = 8
+    local desc = Label(row, feature.Description, UDim2.new(1, -105, 0, 15), UDim2.fromOffset(10, 25), Enum.Font.Gotham, COLORS.Gray)
+    desc.TextSize = 8
 
     local unlocked = IsUnlocked(feature.Level)
     local toggle = New("TextButton", {
-        Size = UDim2.fromOffset(42, 21),
-        Position = UDim2.new(1, -52, 0.5, -10),
+        Size = UDim2.fromOffset(44, 22),
+        Position = UDim2.new(1, -54, 0.5, -11),
         BackgroundColor3 = COLORS.Panel2,
         Text = unlocked and "" or "LOCK",
         TextColor3 = COLORS.Bright,
@@ -1246,14 +1845,15 @@ local function CreateToggleRow(parent, feature)
     Corner(toggle, 20)
 
     local knob = New("Frame", {
-        Size = UDim2.fromOffset(13, 13),
+        Size = UDim2.fromOffset(14, 14),
         Position = UDim2.fromOffset(4, 4),
         BackgroundColor3 = COLORS.White,
         BorderSizePixel = 0,
     }, toggle)
     Corner(knob, 20)
 
-    local function refresh()
+    local function Refresh()
+        local active = State.Features[feature.Id]
         if not unlocked then
             toggle.Text = "LOCK"
             knob.Visible = false
@@ -1262,22 +1862,15 @@ local function CreateToggleRow(parent, feature)
             return
         end
 
-        local active = State.Features[feature.Id]
         toggle.Text = ""
         knob.Visible = true
-
-        Tween(toggle, 0.12, {
-            BackgroundColor3 = active and COLORS.Red or COLORS.Panel2,
-        })
-        Tween(knob, 0.12, {
-            Position = active and UDim2.fromOffset(25, 4) or UDim2.fromOffset(4, 4),
-        })
-
+        Tween(toggle, 0.12, {BackgroundColor3 = active and COLORS.Red or COLORS.Panel2})
+        Tween(knob, 0.12, {Position = active and UDim2.fromOffset(26, 4) or UDim2.fromOffset(4, 4)})
         title.TextColor3 = active and COLORS.White or COLORS.Gray
         rowStroke.Color = active and COLORS.Bright or COLORS.DarkGray
     end
 
-    refresh()
+    Refresh()
 
     Connect(toggle.Activated, function()
         if not unlocked then
@@ -1285,30 +1878,75 @@ local function CreateToggleRow(parent, feature)
             return
         end
 
-        local oldValue = State.Features[feature.Id]
-        local newValue = not oldValue
-        State.Features[feature.Id] = newValue
-
-        local success, result = pcall(ApplyFeature, feature.Id, newValue)
-        if not success or result == false then
-            State.Features[feature.Id] = oldValue
+        local nextValue = not State.Features[feature.Id]
+        if SetFeature(feature.Id, nextValue) then
+            Refresh()
+            Notify(feature.Name .. (nextValue and " ON" or " OFF"))
         else
-            Notify(feature.Name .. (newValue and " ATIVADO" or " DESATIVADO"))
+            Refresh()
         end
-
-        refresh()
     end)
 
     return row
 end
 
+local function CreateValueControl(parent, titleText, initial, minValue, maxValue, step, onChanged)
+    local holder = New("Frame", {
+        Size = UDim2.new(1, -8, 0, 48),
+        BackgroundColor3 = COLORS.Background,
+        BorderSizePixel = 0,
+    }, parent)
+    Corner(holder, 6)
+    Stroke(holder, COLORS.DarkGray, 0.6)
+
+    local title = Label(holder, titleText, UDim2.new(1, -120, 0, 20), UDim2.fromOffset(10, 2), Enum.Font.GothamBold, COLORS.White)
+    title.TextSize = 9
+
+    local valueLabel = Label(holder, tostring(initial), UDim2.fromOffset(70, 20), UDim2.new(1, -80, 0, 2), Enum.Font.Code, COLORS.Bright)
+    valueLabel.TextXAlignment = Enum.TextXAlignment.Right
+    valueLabel.TextSize = 9
+
+    local minus = New("TextButton", {
+        Size = UDim2.fromOffset(34, 22),
+        Position = UDim2.new(1, -80, 0, 23),
+        BackgroundColor3 = COLORS.Panel2,
+        Text = "−",
+        TextColor3 = COLORS.White,
+        Font = Enum.Font.GothamBold,
+        TextSize = 16,
+    }, holder)
+    Corner(minus, 5)
+
+    local plus = New("TextButton", {
+        Size = UDim2.fromOffset(34, 22),
+        Position = UDim2.new(1, -40, 0, 23),
+        BackgroundColor3 = COLORS.DarkRed,
+        Text = "+",
+        TextColor3 = COLORS.White,
+        Font = Enum.Font.GothamBold,
+        TextSize = 16,
+    }, holder)
+    Corner(plus, 5)
+
+    local current = initial
+    local function SetValue(value)
+        current = math.clamp(value, minValue, maxValue)
+        valueLabel.Text = tostring(current)
+        onChanged(current)
+    end
+
+    Connect(minus.Activated, function() SetValue(current - step) end)
+    Connect(plus.Activated, function() SetValue(current + step) end)
+    return holder, SetValue
+end
+
 --============================================================
--- 13. MAIN PANEL
+-- 19. MAIN WINDOW AND CATALOGS
 --============================================================
 
 local function CreateMain()
-    local main = New("Frame", {
-        Name = "MainPanel",
+    local Main = New("Frame", {
+        Name = "CosmicMain",
         Size = UDim2.fromOffset(CONFIG.Width, CONFIG.Height),
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
@@ -1317,49 +1955,27 @@ local function CreateMain()
         ClipsDescendants = true,
         ZIndex = 10,
     }, Screen)
-    State.Main = main
-    Corner(main, 10)
-    State.MainStroke = Stroke(main, COLORS.Red, 1.5)
-    State.MainScale = New("UIScale", {Scale = 1}, main)
 
-    local header = New("Frame", {
+    State.Main = Main
+    Corner(Main, 10)
+    State.MainStroke = Stroke(Main, COLORS.Red, 1.5)
+    State.MainScale = New("UIScale", {Scale = 1}, Main)
+
+    local Header = New("Frame", {
         Size = UDim2.new(1, 0, 0, 54),
         BackgroundColor3 = COLORS.Panel,
         BorderSizePixel = 0,
         ZIndex = 11,
-    }, main)
-    Corner(header, 9)
+    }, Main)
+    Corner(Header, 9)
 
-    local brand = MakeLabel(
-        header,
-        "COSMIC",
-        UDim2.fromOffset(220, 29),
-        UDim2.fromOffset(16, 2),
-        Enum.Font.SciFi,
-        COLORS.White
-    )
-    brand.TextSize = 22
+    Label(Header, "COSMIC", UDim2.fromOffset(240, 29), UDim2.fromOffset(17, 2), Enum.Font.SciFi, COLORS.White).TextSize = 22
+    Label(Header, "DEMON EDITION  /  BLACK STAR", UDim2.fromOffset(260, 15), UDim2.fromOffset(19, 32), Enum.Font.GothamBold, COLORS.Bright).TextSize = 8
 
-    local sub = MakeLabel(
-        header,
-        "DEMON EDITION  /  BLACK STAR",
-        UDim2.fromOffset(260, 14),
-        UDim2.fromOffset(18, 32),
-        Enum.Font.GothamBold,
-        COLORS.Bright
-    )
-    sub.TextSize = 8
-
-    State.LicenseLabel = MakeLabel(
-        header,
-        "LICENSE ACTIVE",
-        UDim2.fromOffset(160, 20),
-        UDim2.new(1, -205, 0, 17),
-        Enum.Font.Code,
-        COLORS.Gray
-    )
-    State.LicenseLabel.TextSize = 8
-    State.LicenseLabel.TextXAlignment = Enum.TextXAlignment.Right
+    local licenseLabel = Label(Header, "LICENSE ACTIVE", UDim2.fromOffset(155, 20), UDim2.new(1, -202, 0, 17), Enum.Font.Code, COLORS.Gray)
+    licenseLabel.TextXAlignment = Enum.TextXAlignment.Right
+    licenseLabel.TextSize = 8
+    State.LicenseLabel = licenseLabel
 
     local close = New("TextButton", {
         Size = UDim2.fromOffset(30, 30),
@@ -1368,90 +1984,82 @@ local function CreateMain()
         Text = "×",
         TextColor3 = COLORS.White,
         Font = Enum.Font.GothamBlack,
-        TextSize = 20,
+        TextSize = 21,
         AutoButtonColor = false,
         ZIndex = 13,
-    }, header)
+    }, Header)
     Corner(close, 6)
-
     Connect(close.Activated, function()
-        main.Visible = false
+        Main.Visible = false
         State.MenuOpen = false
     end)
 
-    -- Sidebar
+    -- Main panel drag region.
+    local dragging = false
+    local dragStart, startPosition
+    Connect(Header.InputBegan, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            dragStart = input.Position
+            startPosition = Main.Position
+        end
+    end)
+    Connect(UserInputService.InputChanged, function(input)
+        if not dragging then return end
+        if input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch then
+            local delta = input.Position - dragStart
+            Main.Position = UDim2.new(startPosition.X.Scale, startPosition.X.Offset + delta.X, startPosition.Y.Scale, startPosition.Y.Offset + delta.Y)
+        end
+    end)
+    Connect(UserInputService.InputEnded, function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end)
+
+    -- Sidebar.
     local sidebar = New("Frame", {
-        Size = UDim2.new(0, 145, 1, -62),
+        Size = UDim2.new(0, 146, 1, -62),
         Position = UDim2.fromOffset(7, 58),
         BackgroundColor3 = COLORS.Panel,
         BorderSizePixel = 0,
         ZIndex = 12,
-    }, main)
+    }, Main)
     Corner(sidebar, 7)
-    Stroke(sidebar, COLORS.DarkRed, 0.8)
-
+    Stroke(sidebar, COLORS.DarkRed, 0.7)
     New("UIPadding", {
         PaddingTop = UDim.new(0, 9),
         PaddingLeft = UDim.new(0, 6),
         PaddingRight = UDim.new(0, 6),
     }, sidebar)
-
     New("UIListLayout", {
         Padding = UDim.new(0, 6),
         SortOrder = Enum.SortOrder.LayoutOrder,
     }, sidebar)
 
-    -- Content area
     local content = New("Frame", {
-        Size = UDim2.new(1, -165, 1, -62),
+        Size = UDim2.new(1, -166, 1, -62),
         Position = UDim2.fromOffset(158, 58),
         BackgroundTransparency = 1,
         ZIndex = 12,
-    }, main)
+    }, Main)
 
-    local pageTitle = MakeLabel(
-        content,
-        "VISUAIS",
-        UDim2.new(1, -8, 0, 25),
-        UDim2.fromOffset(5, 0),
-        Enum.Font.SciFi,
-        COLORS.White
-    )
-    pageTitle.TextSize = 17
+    local selectedLabel = Label(content, "AUXILIO", UDim2.new(1, -10, 0, 26), UDim2.fromOffset(5, 0), Enum.Font.SciFi, COLORS.White)
+    selectedLabel.TextSize = 17
+    Label(content, "CONTROL CENTER  /  COSMIC ENGINE", UDim2.new(1, -10, 0, 13), UDim2.fromOffset(6, 25), Enum.Font.Gotham, COLORS.Gray).TextSize = 7
 
-    local pageSubtitle = MakeLabel(
-        content,
-        "CONTROL CENTER / LOCAL EDITION",
-        UDim2.new(1, -8, 0, 13),
-        UDim2.fromOffset(6, 25),
-        Enum.Font.Gotham,
-        COLORS.Gray
-    )
-    pageSubtitle.TextSize = 7
+    local pages = {}
+    State.Pages = pages
 
-    -- Notification stack
-    local notificationHolder = New("Frame", {
-        Size = UDim2.fromOffset(245, 190),
-        Position = UDim2.new(1, -255, 0, 62),
-        BackgroundTransparency = 1,
-        ZIndex = 500,
-    }, Screen)
-    State.NotificationHolder = notificationHolder
+    local catalogNames = {"AUXILIO", "VISUAIS", "MOVIMENTO", "COMBATE", "CONFIGURAÇÕES"}
 
-    New("UIListLayout", {
-        Padding = UDim.new(0, 5),
-        HorizontalAlignment = Enum.HorizontalAlignment.Right,
-        SortOrder = Enum.SortOrder.LayoutOrder,
-    }, notificationHolder)
-
-    -- Pages with internal mouse-wheel scrolling
-    local function createPage(name)
+    for _, name in ipairs(catalogNames) do
         local page = New("ScrollingFrame", {
             Name = "Page_" .. name,
-            Size = UDim2.new(1, -4, 1, -44),
-            Position = UDim2.fromOffset(0, 41),
+            Size = UDim2.new(1, -4, 1, -45),
+            Position = UDim2.fromOffset(0, 42),
             BackgroundColor3 = COLORS.Panel,
-            BackgroundTransparency = 0.04,
+            BackgroundTransparency = 0.06,
             BorderSizePixel = 0,
             ScrollBarThickness = 3,
             ScrollBarImageColor3 = COLORS.Red,
@@ -1475,416 +2083,197 @@ local function CreateMain()
             Padding = UDim.new(0, 5),
             SortOrder = Enum.SortOrder.LayoutOrder,
         }, page)
-        State.Pages[name] = page
-        return page
+        pages[name] = page
     end
 
-    createPage("AUXILIO")
-    createPage("VISUAIS")
-    createPage("MOVIMENTO")
-    createPage("COMBATE")
-    createPage("CONFIGURAÇÕES")
-
-    -- Feature data: AUXILIO is the first catalog.
-    local categories = {
-        AUXILIO = {
-            {Id="aimbot", Name="AIMBOT", Description="M2: trava no jogador sob o cursor; M2 novamente solta", Level=25},
-            {Id="fovCircle", Name="FOV CIRCLE", Description="Círculo para seleção visual do alvo", Level=10},
-        },
-        VISUAIS = {
-            {Id="espBox", Name="ESP BOX PLAYERS", Description="Caixa 2D formada somente pelas quatro bordas", Level=10},
-            {Id="espName", Name="ESP NAME", Description="Nome dos jogadores", Level=10},
-            {Id="espDistance", Name="ESP DISTANCE", Description="Distância em studs", Level=10},
-            {Id="espHealth", Name="ESP HEALTH", Description="Vida dos jogadores", Level=10},
-            {Id="espWall", Name="ESP THROUGH WALLS", Description="Mantém o ESP visível atrás de paredes", Level=25},
-            {Id="espTeamCheck", Name="FILTRO DE EQUIPE", Description="Oculta jogadores do seu time", Level=25},
-            {Id="crosshair", Name="CROSSHAIR", Description="Mira visual central", Level=10},
-        },
-        MOVIMENTO = {
-            {Id="speed", Name="SPEED LOCAL", Description="WalkSpeed local; servidor pode corrigir", Level=25},
-            {Id="trail", Name="TRILHA VISUAL", Description="Efeito cosmético no personagem", Level=25},
-        },
-        COMBATE = {
-            {Id="practiceMode", Name="MODO DE TREINO", Description="Ativa o modo de prática local", Level=40},
-        },
-        ["CONFIGURAÇÕES"] = {
-            {Id="notifications", Name="NOTIFICAÇÕES", Description="Avisos do painel", Level=10},
-            {Id="hideUIs", Name="HIDE UIS", Description="Esconde as interfaces do jogo, mantendo o COSMIC", Level=10},
-            {Id="animatedBorder", Name="BORDA ANIMADA", Description="Contorno animado", Level=10},
-            {Id="transitions", Name="TRANSIÇÕES", Description="Animações entre catálogos", Level=10},
-            {Id="compact", Name="MODO COMPACTO", Description="Reduz o tamanho da janela", Level=10},
-        },
-    }
-
-    for category, features in pairs(categories) do
-        local page = State.Pages[category]
-        for _, feature in ipairs(features) do
-            CreateToggleRow(page, feature)
-        end
-    end
-
-    -- Movement page controls
-    local movementPage = State.Pages.MOVIMENTO
-    CreateSectionLabel(movementPage, "CONTROLE DE VELOCIDADE")
-
-    State.SpeedLabel = MakeLabel(
-        movementPage,
-        "SPEED: " .. State.SpeedValue,
-        UDim2.new(1, -8, 0, 24),
-        UDim2.fromOffset(0, 0),
-        Enum.Font.Code,
-        COLORS.Bright
-    )
-    State.SpeedLabel.TextSize = 10
-
-    local speedControls = New("Frame", {
-        Size = UDim2.new(1, -8, 0, 34),
-        BackgroundTransparency = 1,
-    }, movementPage)
-
-    local speedDown = New("TextButton", {
-        Size = UDim2.fromOffset(65, 28),
-        BackgroundColor3 = COLORS.Panel2,
-        Text = "−",
-        TextColor3 = COLORS.White,
-        Font = Enum.Font.GothamBold,
-        TextSize = 18,
-    }, speedControls)
-    Corner(speedDown, 5)
-
-    local speedUp = New("TextButton", {
-        Size = UDim2.fromOffset(65, 28),
-        Position = UDim2.fromOffset(73, 0),
-        BackgroundColor3 = COLORS.DarkRed,
-        Text = "+",
-        TextColor3 = COLORS.White,
-        Font = Enum.Font.GothamBold,
-        TextSize = 18,
-    }, speedControls)
-    Corner(speedUp, 5)
-
-    local function setSpeed(value)
-        State.SpeedValue = math.clamp(value, CONFIG.MinSpeed, CONFIG.MaxSpeed)
-        State.SpeedLabel.Text = "SPEED: " .. State.SpeedValue
-        if State.Features.speed then
-            ApplySpeed()
-        end
-    end
-
-    Connect(speedDown.Activated, function()
-        setSpeed(State.SpeedValue - 2)
-    end)
-    Connect(speedUp.Activated, function()
-        setSpeed(State.SpeedValue + 2)
+    -- AUXILIO.
+    local aux = pages.AUXILIO
+    CreateSectionLabel(aux, "AIM ASSIST")
+    CreateToggleRow(aux, {Id = "aimAssist", Name = "AIMBOT / AIM LOCK", Description = "Segure M2 para acompanhar o alvo mais próximo", Level = 10})
+    CreateToggleRow(aux, {Id = "roleAlert", Name = "ROLE ALERT", Description = "Aviso de 3 segundos ao detectar papel", Level = 10})
+    CreateToggleRow(aux, {Id = "hideUIs", Name = "HIDE GAME UIS", Description = "Esconde UIs do jogo, mantendo o COSMIC", Level = 10})
+    CreateToggleRow(aux, {Id = "fovCircle", Name = "FOV CIRCLE", Description = "Círculo visual de seleção", Level = 10})
+    CreateToggleRow(aux, {Id = "crosshair", Name = "CROSSHAIR", Description = "Mira central personalizada", Level = 10})
+    CreateValueControl(aux, "TAMANHO DO FOV", State.FOVCircleSize, 80, 500, 10, function(value)
+        State.FOVCircleSize = value
+        FOVCircle.Size = UDim2.fromOffset(value, value)
     end)
 
-    CreateSectionLabel(movementPage, "TELEPORTE LOCAL")
+    -- VISUAIS.
+    local visual = pages.VISUAIS
+    CreateSectionLabel(visual, "PLAYER ESP")
+    CreateToggleRow(visual, {Id = "espBox", Name = "ESP BOX 2D", Description = "Quatro bordas ao redor do jogador", Level = 10})
+    CreateToggleRow(visual, {Id = "espName", Name = "ESP NAME", Description = "Nome do jogador", Level = 10})
+    CreateToggleRow(visual, {Id = "espDistance", Name = "ESP DISTANCE", Description = "Distância em studs", Level = 10})
+    CreateToggleRow(visual, {Id = "espHealth", Name = "ESP HEALTH", Description = "Vida atual do jogador", Level = 10})
+    CreateToggleRow(visual, {Id = "espRole", Name = "ROLE LABEL", Description = "Papel detectado nesta rodada", Level = 10})
+    CreateToggleRow(visual, {Id = "espThroughWalls", Name = "ESP THROUGH WALLS", Description = "Visão através de paredes para teste administrativo", Level = 40})
 
-    CreateActionButton(movementPage, "IR PARA O SPAWN", function()
-        local ok, message = TeleportToSpawn()
-        Notify(message)
+    -- MOVIMENTO.
+    local movement = pages.MOVIMENTO
+    CreateSectionLabel(movement, "MOVEMENT")
+    CreateToggleRow(movement, {Id = "speed", Name = "SPEED", Description = "Velocidade local ajustável", Level = 25})
+    CreateValueControl(movement, "WALK SPEED", State.SpeedValue, CONFIG.MinSpeed, CONFIG.MaxSpeed, 2, function(value)
+        State.SpeedValue = value
+        if State.Features.speed then SetSpeed(true) end
+    end)
+    CreateToggleRow(movement, {Id = "fly", Name = "FLY", Description = "WASD / SPACE para subir / CTRL para descer", Level = 40})
+    CreateValueControl(movement, "FLY SPEED", State.FlySpeed, CONFIG.MinFlySpeed, CONFIG.MaxFlySpeed, 5, function(value)
+        State.FlySpeed = value
+    end)
+    CreateToggleRow(movement, {Id = "noclip", Name = "INTANGIBILIDADE / NOCLIP", Description = "Desativa colisões localmente; não bloqueia dano do servidor", Level = 40})
+    CreateToggleRow(movement, {Id = "godmode", Name = "GODMODE LOCAL", Description = "Teste visual; servidor pode sobrescrever", Level = 50})
+    CreateToggleRow(movement, {Id = "trail", Name = "TRILHA VERMELHA", Description = "Efeito cosmético no personagem", Level = 10})
+    CreateActionButton(movement, "TELEPORTAR PARA SPAWN", function()
+        if TeleportToSpawn() then Notify("TELEPORTADO PARA O SPAWN") else Notify("SPAWN NÃO ENCONTRADO") end
+    end)
+    CreateActionButton(movement, "VOLTAR À POSIÇÃO ANTERIOR", function()
+        if ReturnToPreviousPosition() then Notify("POSIÇÃO RESTAURADA") else Notify("NENHUMA POSIÇÃO SALVA") end
     end)
 
-    CreateActionButton(movementPage, "VOLTAR À POSIÇÃO ANTERIOR", function()
-        local ok, message = ReturnToLastPosition()
-        Notify(message)
-    end)
-
-    local teleportNote = MakeLabel(
-        movementPage,
-        "Requer SpawnLocation. O servidor pode corrigir teleporte local.",
-        UDim2.new(1, -8, 0, 26),
-        UDim2.fromOffset(0, 0),
-        Enum.Font.Gotham,
-        COLORS.Gray
-    )
-    teleportNote.TextSize = 8
-
-    -- Combat controls
-    local combatPage = State.Pages.COMBATE
-    CreateSectionLabel(combatPage, "CONTADOR DE COMBO")
-
-    State.ComboLabel = MakeLabel(
-        combatPage,
-        "COMBO: 0",
-        UDim2.new(1, -8, 0, 28),
-        UDim2.fromOffset(0, 0),
-        Enum.Font.SciFi,
-        COLORS.Bright
-    )
-    State.ComboLabel.TextSize = 16
-
-    CreateActionButton(combatPage, "REGISTRAR COMBO", function()
+    -- COMBATE.
+    local combat = pages.COMBATE
+    CreateSectionLabel(combat, "TRAINING TOOLS")
+    CreateToggleRow(combat, {Id = "practiceMode", Name = "MODO DE TREINO", Description = "Painel de apoio para testes", Level = 10})
+    local comboLabel = Label(combat, "COMBO: 0", UDim2.new(1, -8, 0, 30), UDim2.fromOffset(4, 0), Enum.Font.SciFi, COLORS.Bright)
+    comboLabel.TextSize = 16
+    State.ComboLabel = comboLabel
+    CreateActionButton(combat, "REGISTRAR COMBO", function()
         State.Combo += 1
-        State.ComboLabel.Text = "COMBO: " .. State.Combo
+        comboLabel.Text = "COMBO: " .. State.Combo
     end)
-
-    CreateActionButton(combatPage, "RESETAR COMBO", function()
+    CreateActionButton(combat, "RESETAR COMBO", function()
         State.Combo = 0
-        State.ComboLabel.Text = "COMBO: 0"
+        comboLabel.Text = "COMBO: 0"
     end)
-
-    CreateSectionLabel(combatPage, "NPCS DO SEU JOGO")
-
-    local npcCountLabel = MakeLabel(
-        combatPage,
-        "NPCS MARCADOS: 0",
-        UDim2.new(1, -8, 0, 22),
-        UDim2.fromOffset(0, 0),
-        Enum.Font.Code,
-        COLORS.Gray
-    )
-    npcCountLabel.TextSize = 8
-
-    CreateActionButton(combatPage, "ATUALIZAR CONTAGEM DE NPCS", function()
+    CreateActionButton(combat, "CONTAR NPCS MCPracticeTarget", function()
         local count = 0
         for _, object in ipairs(CollectionService:GetTagged("MCPracticeTarget")) do
-            if object:IsA("Model") and object:IsDescendantOf(workspace) then
-                count += 1
-            end
+            if object:IsA("Model") and object:IsDescendantOf(workspace) then count += 1 end
         end
-        npcCountLabel.Text = "NPCS MARCADOS: " .. count
-        Notify("CONTAGEM ATUALIZADA")
+        Notify("NPCS DE TREINO: " .. count)
     end)
 
-    -- Settings controls
-    local settingsPage = State.Pages["CONFIGURAÇÕES"]
-    CreateSectionLabel(settingsPage, "ATALHO DO MENU")
-
-    local keyButton = CreateActionButton(settingsPage, "TECLA: " .. State.MenuKey.Name, function()
+    -- CONFIGURAÇÕES.
+    local settings = pages["CONFIGURAÇÕES"]
+    CreateSectionLabel(settings, "INTERFACE")
+    CreateToggleRow(settings, {Id = "notifications", Name = "NOTIFICAÇÕES", Description = "Avisos do painel", Level = 10})
+    CreateToggleRow(settings, {Id = "animatedBorder", Name = "BORDA ANIMADA", Description = "Animação leve do contorno", Level = 10})
+    CreateToggleRow(settings, {Id = "transitions", Name = "ANIMAÇÕES DE TRANSIÇÃO", Description = "Transições ao trocar de catálogo", Level = 10})
+    CreateToggleRow(settings, {Id = "compact", Name = "MODO COMPACTO", Description = "Reduz o tamanho do painel", Level = 10})
+    CreateSectionLabel(settings, "ATALHO")
+    local keyButton = CreateActionButton(settings, "TECLA DO MENU: RIGHTCONTROL", function()
         State.WaitingForKey = true
-        Notify("PRESSIONE UMA TECLA NOVA / ESC PARA CANCELAR")
+        Notify("PRESSIONE UMA NOVA TECLA (ESC CANCELA)")
     end)
-
-    CreateSectionLabel(settingsPage, "FOV CIRCLE")
-    local circleLabel = MakeLabel(
-        settingsPage,
-        "TAMANHO: " .. CONFIG.DefaultCircleSize,
-        UDim2.new(1, -8, 0, 22),
-        UDim2.fromOffset(0, 0),
-        Enum.Font.Code,
-        COLORS.Gray
-    )
-    circleLabel.TextSize = 8
-
-    local circleControls = New("Frame", {
-        Size = UDim2.new(1, -8, 0, 32),
-        BackgroundTransparency = 1,
-    }, settingsPage)
-
-    local circleDown = New("TextButton", {
-        Size = UDim2.fromOffset(65, 27),
-        BackgroundColor3 = COLORS.Panel2,
-        Text = "−",
-        TextColor3 = COLORS.White,
-        Font = Enum.Font.GothamBold,
-        TextSize = 18,
-    }, circleControls)
-    Corner(circleDown, 5)
-
-    local circleUp = New("TextButton", {
-        Size = UDim2.fromOffset(65, 27),
-        Position = UDim2.fromOffset(73, 0),
-        BackgroundColor3 = COLORS.DarkRed,
-        Text = "+",
-        TextColor3 = COLORS.White,
-        Font = Enum.Font.GothamBold,
-        TextSize = 18,
-    }, circleControls)
-    Corner(circleUp, 5)
-
-    local function setCircle(value)
-        value = math.clamp(value, 100, 500)
-        FOVCircle.Size = UDim2.fromOffset(value, value)
-        circleLabel.Text = "TAMANHO: " .. value
-    end
-
-    Connect(circleDown.Activated, function()
-        setCircle(FOVCircle.AbsoluteSize.X - 20)
-    end)
-    Connect(circleUp.Activated, function()
-        setCircle(FOVCircle.AbsoluteSize.X + 20)
-    end)
-
-    CreateSectionLabel(settingsPage, "LICENÇA")
-    local licenseInfo = MakeLabel(
-        settingsPage,
-        "LICENÇA: " .. State.LicenseType .. " / " .. State.LicensePoints .. " PONTOS",
-        UDim2.new(1, -8, 0, 22),
-        UDim2.fromOffset(0, 0),
-        Enum.Font.Code,
-        COLORS.Green
-    )
-    licenseInfo.TextSize = 8
-
-    CreateSectionLabel(settingsPage, "SESSÃO")
-    CreateActionButton(settingsPage, "ENCERRAR SESSÃO", function()
+    State.MenuKeyButton = keyButton
+    CreateActionButton(settings, "ENCERRAR SESSÃO", function()
         local modal = New("Frame", {
-            Size = UDim2.fromOffset(280, 116),
+            Size = UDim2.fromOffset(285, 118),
             AnchorPoint = Vector2.new(0.5, 0.5),
             Position = UDim2.fromScale(0.5, 0.5),
             BackgroundColor3 = COLORS.Panel,
-            ZIndex = 100,
-        }, main)
+            ZIndex = 200,
+        }, Main)
         Corner(modal, 8)
         Stroke(modal, COLORS.Bright, 1)
-
-        local question = MakeLabel(
-            modal,
-            "DESEJA ENCERRAR A SESSÃO?",
-            UDim2.new(1, -20, 0, 40),
-            UDim2.fromOffset(10, 5),
-            Enum.Font.GothamBold,
-            COLORS.White
-        )
-        question.TextSize = 10
-        question.TextXAlignment = Enum.TextXAlignment.Center
-        question.ZIndex = 101
-
+        local q = Label(modal, "DESEJA ENCERRAR A SESSÃO?", UDim2.new(1, -20, 0, 42), UDim2.fromOffset(10, 6), Enum.Font.GothamBold, COLORS.White)
+        q.TextXAlignment = Enum.TextXAlignment.Center
+        q.ZIndex = 201
         local yes = New("TextButton", {
-            Size = UDim2.fromOffset(112, 31),
-            Position = UDim2.fromOffset(17, 70),
+            Size = UDim2.fromOffset(112, 32),
+            Position = UDim2.fromOffset(18, 70),
             BackgroundColor3 = COLORS.DarkRed,
             Text = "CONFIRMAR",
             TextColor3 = COLORS.White,
             Font = Enum.Font.GothamBold,
             TextSize = 9,
-            ZIndex = 102,
+            ZIndex = 202,
         }, modal)
         Corner(yes, 5)
-
         local no = New("TextButton", {
-            Size = UDim2.fromOffset(112, 31),
-            Position = UDim2.fromOffset(151, 70),
+            Size = UDim2.fromOffset(112, 32),
+            Position = UDim2.fromOffset(155, 70),
             BackgroundColor3 = COLORS.Panel2,
             Text = "CANCELAR",
             TextColor3 = COLORS.White,
             Font = Enum.Font.GothamBold,
             TextSize = 9,
-            ZIndex = 102,
+            ZIndex = 202,
         }, modal)
         Corner(no, 5)
-
-        Connect(no.Activated, function()
-            if modal.Parent then modal:Destroy() end
-        end)
+        Connect(no.Activated, function() modal:Destroy() end)
         Connect(yes.Activated, function()
-            if modal.Parent then modal:Destroy() end
+            modal:Destroy()
             if State.Shutdown then State.Shutdown() end
         end)
     end)
 
-    -- Sidebar navigation
-    local tabs = {
-        {Name="AUXILIO", Icon="◎"},
-        {Name="VISUAIS", Icon="◈"},
-        {Name="MOVIMENTO", Icon="↗"},
-        {Name="COMBATE", Icon="✦"},
-        {Name="CONFIGURAÇÕES", Icon="⚙"},
+    -- SIDEBAR BUTTONS.
+    local icons = {
+        AUXILIO = "◎",
+        VISUAIS = "◈",
+        MOVIMENTO = "↗",
+        COMBATE = "✦",
+        ["CONFIGURAÇÕES"] = "⚙",
     }
 
-    local function selectTab(name)
-        local nextPage = State.Pages[name]
+    local function SelectTab(name)
+        local previous = pages[State.SelectedTab]
+        local nextPage = pages[name]
         if not nextPage then return end
-
-        for pageName, page in pairs(State.Pages) do
-            if pageName ~= name then
-                page.Visible = false
-            end
-        end
-
+        if previous and previous ~= nextPage then previous.Visible = false end
         State.SelectedTab = name
-        pageTitle.Text = name
+        selectedLabel.Text = name
 
         for tabName, button in pairs(State.TabButtons) do
             local active = tabName == name
-            Tween(button, 0.13, {
-                BackgroundColor3 = active and COLORS.DarkRed or COLORS.Panel2,
-            })
+            Tween(button, 0.13, {BackgroundColor3 = active and COLORS.DarkRed or COLORS.Panel2})
             button.TextColor3 = active and COLORS.White or COLORS.Gray
         end
 
         nextPage.Visible = true
         if State.Features.transitions then
-            nextPage.Position = UDim2.fromOffset(7, 41)
-            Tween(nextPage, 0.16, {Position = UDim2.fromOffset(0, 41)})
+            nextPage.Position = UDim2.fromOffset(7, 42)
+            Tween(nextPage, 0.16, {Position = UDim2.fromOffset(0, 42)})
         else
-            nextPage.Position = UDim2.fromOffset(0, 41)
+            nextPage.Position = UDim2.fromOffset(0, 42)
         end
     end
 
-    for index, tab in ipairs(tabs) do
+    for _, name in ipairs(catalogNames) do
         local button = New("TextButton", {
             Size = UDim2.new(1, -4, 0, 37),
-            BackgroundColor3 = index == 1 and COLORS.DarkRed or COLORS.Panel2,
-            Text = tab.Icon .. "  " .. tab.Name,
-            TextColor3 = index == 1 and COLORS.White or COLORS.Gray,
+            BackgroundColor3 = name == "AUXILIO" and COLORS.DarkRed or COLORS.Panel2,
+            Text = icons[name] .. "  " .. name,
+            TextColor3 = name == "AUXILIO" and COLORS.White or COLORS.Gray,
             Font = Enum.Font.GothamBold,
             TextSize = 8,
-            LayoutOrder = index,
             AutoButtonColor = false,
         }, sidebar)
         Corner(button, 5)
-        State.TabButtons[tab.Name] = button
-        Connect(button.Activated, function()
-            selectTab(tab.Name)
-        end)
+        State.TabButtons[name] = button
+        Connect(button.Activated, function() SelectTab(name) end)
     end
 
-    -- Drag main window by header; floating control is separate.
-    local dragging = false
-    local dragStart
-    local startPosition
-
-    Connect(header.InputBegan, function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            dragStart = input.Position
-            startPosition = main.Position
-        end
-    end)
-
-    Connect(UIS.InputChanged, function(input)
-        if not dragging then return end
-        if input.UserInputType == Enum.UserInputType.MouseMovement
-            or input.UserInputType == Enum.UserInputType.Touch then
-            local delta = input.Position - dragStart
-            main.Position = UDim2.new(
-                startPosition.X.Scale,
-                startPosition.X.Offset + delta.X,
-                startPosition.Y.Scale,
-                startPosition.Y.Offset + delta.Y
-            )
-        end
-    end)
-
-    Connect(UIS.InputEnded, function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end)
-
-    selectTab("AUXILIO")
-    main.Visible = true
+    SelectTab("AUXILIO")
+    Main.Visible = true
 end
 
 --============================================================
--- 14. FLOATING BUTTON - OUTSIDE THE MENU
+-- 20. FLOATING DEMON BUTTON - OUTSIDE MAIN WINDOW
 --============================================================
 
 local function CreateFloatingButton()
     local floating = New("TextButton", {
-        Name = "FloatingDemonButton",
+        Name = "FloatingDemon",
         Size = UDim2.fromOffset(70, 70),
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.new(1, -55, 0.72, 0),
+        Position = UDim2.new(1, -92, 0.72, 0),
         BackgroundColor3 = COLORS.Background,
         Text = "",
         AutoButtonColor = false,
         BorderSizePixel = 0,
-        ZIndex = 200,
+        ZIndex = 800,
     }, Screen)
 
     State.Floating = floating
@@ -1892,17 +2281,16 @@ local function CreateFloatingButton()
     Stroke(floating, COLORS.Bright, 2)
 
     local inner = New("Frame", {
-        Size = UDim2.new(1, -8, 1, -8),
+        Size = UDim2.new(1, -9, 1, -9),
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
-        BackgroundColor3 = Color3.fromRGB(36, 6, 15),
+        BackgroundColor3 = Color3.fromRGB(35, 6, 15),
         BorderSizePixel = 0,
-        ZIndex = 201,
+        ZIndex = 801,
     }, floating)
     Corner(inner, 100)
     Stroke(inner, COLORS.Red, 1)
 
-    -- The emoji is centered in the middle of the floating button.
     local emoji = New("TextLabel", {
         Size = UDim2.fromScale(1, 1),
         AnchorPoint = Vector2.new(0.5, 0.5),
@@ -1914,32 +2302,28 @@ local function CreateFloatingButton()
         TextSize = 38,
         TextXAlignment = Enum.TextXAlignment.Center,
         TextYAlignment = Enum.TextYAlignment.Center,
-        ZIndex = 202,
+        ZIndex = 802,
     }, inner)
 
-    -- Independent drag. A short click toggles the menu.
     local dragging = false
     local moved = false
-    local dragInputType = nil
-    local dragStart = nil
-    local startPosition = nil
+    local dragStart
+    local startPosition
+    local activeInputType
 
     Connect(floating.InputBegan, function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1
-            or input.UserInputType == Enum.UserInputType.Touch then
+        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
             dragging = true
             moved = false
-            dragInputType = input.UserInputType
             dragStart = input.Position
             startPosition = floating.Position
+            activeInputType = input.UserInputType
         end
     end)
 
-    Connect(UIS.InputChanged, function(input)
+    Connect(UserInputService.InputChanged, function(input)
         if not dragging then return end
-        local isMove = input.UserInputType == Enum.UserInputType.MouseMovement
-            or input.UserInputType == Enum.UserInputType.Touch
-        if not isMove then return end
+        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
 
         local delta = input.Position - dragStart
         if delta.Magnitude > 5 then moved = true end
@@ -1952,76 +2336,67 @@ local function CreateFloatingButton()
         )
     end)
 
-    Connect(UIS.InputEnded, function(input)
-        if not dragging or input.UserInputType ~= dragInputType then
-            return
-        end
-
+    Connect(UserInputService.InputEnded, function(input)
+        if not dragging or input.UserInputType ~= activeInputType then return end
         dragging = false
 
-        if moved then
-            -- Clamp the button to the visible screen after dragging.
-            local camera = workspace.CurrentCamera
-            if camera then
-                local viewport = camera.ViewportSize
-                local absolute = floating.AbsolutePosition
-                local size = floating.AbsoluteSize
-                local x = math.clamp(absolute.X, size.X / 2, viewport.X - size.X / 2)
-                local y = math.clamp(absolute.Y, size.Y / 2, viewport.Y - size.Y / 2)
-                floating.Position = UDim2.fromOffset(x, y)
-            end
-        else
-            State.MenuOpen = not State.MenuOpen
-            if State.Main then
-                State.Main.Visible = State.MenuOpen
-            end
+        local camera = workspace.CurrentCamera
+        if camera then
+            local viewport = camera.ViewportSize
+            local pos = floating.AbsolutePosition
+            local size = floating.AbsoluteSize
+            floating.Position = UDim2.fromOffset(
+                math.clamp(pos.X, 0, math.max(0, viewport.X - size.X)),
+                math.clamp(pos.Y, 0, math.max(0, viewport.Y - size.Y))
+            )
         end
 
+        if not moved then
+            State.MenuOpen = not State.MenuOpen
+            if State.Main then State.Main.Visible = State.MenuOpen end
+        end
+
+        activeInputType = nil
         moved = false
-        dragInputType = nil
     end)
 
     Connect(floating.MouseEnter, function()
         Tween(floating, 0.12, {BackgroundColor3 = COLORS.DarkRed})
+        Tween(inner, 0.12, {BackgroundColor3 = Color3.fromRGB(55, 8, 22)})
     end)
     Connect(floating.MouseLeave, function()
         Tween(floating, 0.12, {BackgroundColor3 = COLORS.Background})
+        Tween(inner, 0.12, {BackgroundColor3 = Color3.fromRGB(35, 6, 15)})
     end)
 end
 
 --============================================================
--- 15. HOTKEY AND KEY CAPTURE
+-- 21. INPUT: MENU KEY / AIM HOLD M2 / SHIFT LOCK
 --============================================================
 
-Connect(UIS.InputBegan, function(input, processed)
+Connect(UserInputService.InputBegan, function(input, processed)
     if State.WaitingForKey then
         if input.UserInputType == Enum.UserInputType.Keyboard then
             if input.KeyCode == Enum.KeyCode.Escape then
                 State.WaitingForKey = false
-                Notify("ALTERAÇÃO DE TECLA CANCELADA")
+                Notify("ALTERAÇÃO CANCELADA")
                 return
             end
-
             State.MenuKey = input.KeyCode
             State.WaitingForKey = false
-            Notify("ATALHO: " .. input.KeyCode.Name)
-
-            if State.Pages["CONFIGURAÇÕES"] then
-                for _, object in ipairs(State.Pages["CONFIGURAÇÕES"]:GetDescendants()) do
-                    if object:IsA("TextButton") and string.find(object.Text, "TECLA:") then
-                        object.Text = "TECLA: " .. State.MenuKey.Name
-                    end
-                end
+            if State.MenuKeyButton and State.MenuKeyButton.Parent then
+                State.MenuKeyButton.Text = "TECLA DO MENU: " .. input.KeyCode.Name
             end
+            Notify("ATALHO: " .. input.KeyCode.Name)
         end
         return
     end
 
-    if input.UserInputType == Enum.UserInputType.MouseButton2
-        and State.Features.aimbot
-        and not UIS:GetFocusedTextBox() then
-        ToggleAimBot()
-        return
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then
+        if not processed and State.Features.aimAssist and State.IsAdmin then
+            State.AimHeld = true
+            State.CurrentAimTarget = FindAimTarget()
+        end
     end
 
     if processed then return end
@@ -2032,65 +2407,129 @@ Connect(UIS.InputBegan, function(input, processed)
     end
 end)
 
---============================================================
--- 16. RENDER / PERFORMANCE
---============================================================
-
-Connect(RunService.RenderStepped, function(deltaTime)
-    if not State.Running then return end
-
-    UpdateAimBot(deltaTime)
-
-    local now = os.clock()
-
-    if now - State.LastStarUpdate >= CONFIG.StarRate then
-        State.LastStarUpdate = now
-        for _, data in ipairs(State.Stars) do
-            local star = data.Object
-            if star and star.Parent then
-                star.TextTransparency = 0.2 + math.abs(math.sin(now * 1.3 + data.Offset)) * 0.58
-            end
-        end
-    end
-
-    if now - State.LastESPUpdate >= CONFIG.ESPRate then
-        State.LastESPUpdate = now
-        UpdateAllPlayerESP()
-    end
-
-    if State.MainStroke and State.Features.animatedBorder then
-        local pulse = (math.sin(now * 1.5) + 1) / 2
-        State.MainStroke.Color = Color3.fromRGB(
-            145 + pulse * 100,
-            10,
-            28 + pulse * 32
-        )
+Connect(UserInputService.InputEnded, function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then
+        State.AimHeld = false
+        State.CurrentAimTarget = nil
     end
 end)
 
 --============================================================
--- 17. SHUTDOWN
+-- 22. RUNTIME UPDATE LOOPS
+--============================================================
+
+local renderAccumulator = 0
+local movementAccumulator = 0
+local roleAccumulator = 0
+
+Connect(RunService.RenderStepped, function(deltaTime)
+    if not State.Running then return end
+
+    renderAccumulator += deltaTime
+    movementAccumulator += deltaTime
+    roleAccumulator += deltaTime
+
+    -- Permanent star animation: 8 updates per second.
+    if renderAccumulator >= 1 / 8 then
+        renderAccumulator = 0
+        for _, data in ipairs(State.Stars) do
+            local star = data.Object
+            if star and star.Parent then
+                star.TextTransparency = 0.2 + math.abs(math.sin(os.clock() * 1.3 + data.Offset)) * 0.58
+            end
+        end
+    end
+
+    -- Aim assist updates while M2 is held. It never changes CameraType,
+    -- so Roblox Shift Lock remains in control of its normal camera mode.
+    UpdateAimAssist(deltaTime)
+
+    -- Smooth fly direction.
+    if movementAccumulator >= CONFIG.MovementUpdateRate then
+        movementAccumulator = 0
+
+        if State.Features.fly and State.FlyVelocity and State.FlyVelocity.Parent then
+            local camera = workspace.CurrentCamera
+            local direction = Vector3.zero
+
+            if camera then
+                if UserInputService:IsKeyDown(Enum.KeyCode.W) then direction += camera.CFrame.LookVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.S) then direction -= camera.CFrame.LookVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.A) then direction -= camera.CFrame.RightVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.D) then direction += camera.CFrame.RightVector end
+                if UserInputService:IsKeyDown(Enum.KeyCode.Space) then direction += Vector3.yAxis end
+                if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then direction -= Vector3.yAxis end
+            end
+
+            State.FlyVelocity.VectorVelocity = direction.Magnitude > 0
+                and direction.Unit * State.FlySpeed
+                or Vector3.zero
+        end
+
+    end
+
+    -- ESP updates at a controlled rate.
+    if os.clock() - State.LastESPUpdate >= CONFIG.ESPUpdateRate then
+        State.LastESPUpdate = os.clock()
+        UpdatePlayerESP()
+    end
+
+    -- Role scanning is separate and slower than the ESP renderer.
+    if roleAccumulator >= CONFIG.RoleScanRate then
+        roleAccumulator = 0
+        ScanRoles()
+    end
+
+    -- Animated border.
+    if State.MainStroke and State.Features.animatedBorder then
+        local pulse = (math.sin(os.clock() * 1.4) + 1) / 2
+        State.MainStroke.Color = Color3.fromRGB(145 + pulse * 100, 10, 28 + pulse * 30)
+    end
+end)
+
+--============================================================
+-- 23. SHUTDOWN / RESTORE
 --============================================================
 
 local function Shutdown()
     if not State.Running then return end
     State.Running = false
 
-    RestoreMovement()
-    ClearTrail()
-    ClearAimTarget(nil)
-    SetGameUIsHidden(false)
+    State.AimHeld = false
+    StopFly()
+    if State.NoclipConnection then
+        State.NoclipConnection:Disconnect()
+        State.NoclipConnection = nil
+    end
+    RestoreNoclip()
+    RestoreSpeed()
+    if State.Humanoid and State.Humanoid.Parent then
+        if State.OriginalJumpPower then State.Humanoid.JumpPower = State.OriginalJumpPower end
+        if State.OriginalJumpHeight then State.Humanoid.JumpHeight = State.OriginalJumpHeight end
+    end
+    ClearRoleCache()
 
-    if State.OriginalCamera and State.OriginalCamera.Parent
-        and State.OriginalCameraFOV then
-        State.OriginalCamera.FieldOfView = State.OriginalCameraFOV
+    if State.Features.hideUIs then
+        HideGameUIs(false)
     end
 
-    for player, record in pairs(State.PlayerESP) do
-        if record and record.Holder then
-            record.Holder:Destroy()
-        end
-        State.PlayerESP[player] = nil
+    ApplyTrail(false)
+
+    if State.Humanoid and State.Humanoid.Parent and State.OriginalMaxHealth then
+        State.Humanoid.MaxHealth = State.OriginalMaxHealth
+    end
+
+    if State.OriginalCameraFOV and workspace.CurrentCamera then
+        workspace.CurrentCamera.FieldOfView = State.OriginalCameraFOV
+    end
+
+    for player in pairs(State.PlayerESP) do
+        RemovePlayerESP(player)
+    end
+
+    if State.HideGuiConnection then
+        State.HideGuiConnection:Disconnect()
+        State.HideGuiConnection = nil
     end
 
     for _, connection in ipairs(State.Connections) do
@@ -2100,17 +2539,14 @@ local function Shutdown()
     end
     table.clear(State.Connections)
 
-    if Screen then
-        Screen:Destroy()
-    end
-
+    if Screen then Screen:Destroy() end
     State.Licensed = false
 end
 
 State.Shutdown = Shutdown
 
 --============================================================
--- 18. LICENSE SCREEN
+-- 24. LICENSE SCREEN
 --============================================================
 
 local function CreateLicenseScreen()
@@ -2123,7 +2559,7 @@ local function CreateLicenseScreen()
     }, Screen)
 
     local card = New("Frame", {
-        Size = UDim2.fromOffset(380, 260),
+        Size = UDim2.fromOffset(385, 260),
         AnchorPoint = Vector2.new(0.5, 0.5),
         Position = UDim2.fromScale(0.5, 0.5),
         BackgroundColor3 = COLORS.Panel,
@@ -2131,27 +2567,13 @@ local function CreateLicenseScreen()
         ZIndex = 301,
     }, frame)
     Corner(card, 10)
-    Stroke(card, COLORS.Bright, 1.5)
+    Stroke(card, COLORS.Bright, 1.4)
 
-    local title = MakeLabel(
-        card,
-        "COSMIC DEMON",
-        UDim2.new(1, -30, 0, 42),
-        UDim2.fromOffset(15, 12),
-        Enum.Font.SciFi,
-        COLORS.White
-    )
+    local title = Label(card, "COSMIC DEMON", UDim2.new(1, -30, 0, 42), UDim2.fromOffset(15, 12), Enum.Font.SciFi, COLORS.White)
     title.TextSize = 24
     title.TextXAlignment = Enum.TextXAlignment.Center
 
-    local subtitle = MakeLabel(
-        card,
-        "BLACK STAR LICENSE SYSTEM",
-        UDim2.new(1, -30, 0, 20),
-        UDim2.fromOffset(15, 53),
-        Enum.Font.GothamBold,
-        COLORS.Bright
-    )
+    local subtitle = Label(card, "BLACK STAR LICENSE SYSTEM", UDim2.new(1, -30, 0, 20), UDim2.fromOffset(15, 53), Enum.Font.GothamBold, COLORS.Bright)
     subtitle.TextSize = 9
     subtitle.TextXAlignment = Enum.TextXAlignment.Center
 
@@ -2171,14 +2593,7 @@ local function CreateLicenseScreen()
     Corner(input, 6)
     Stroke(input, COLORS.Red, 1)
 
-    local errorLabel = MakeLabel(
-        card,
-        "",
-        UDim2.new(1, -30, 0, 20),
-        UDim2.fromOffset(15, 139),
-        Enum.Font.Gotham,
-        COLORS.Bright
-    )
+    local errorLabel = Label(card, "", UDim2.new(1, -30, 0, 20), UDim2.fromOffset(15, 139), Enum.Font.Gotham, COLORS.Bright)
     errorLabel.TextSize = 9
     errorLabel.TextXAlignment = Enum.TextXAlignment.Center
 
@@ -2197,44 +2612,42 @@ local function CreateLicenseScreen()
     Stroke(activate, COLORS.Red, 0.8)
 
     local activating = false
-    local function activateLicense()
+    local function ActivateLicense()
         if activating or State.Licensed then return end
         activating = true
 
-        local entered = string.upper(string.gsub(input.Text, "%s+", ""))
-        local points, expiration, category
+        local key = string.upper(string.gsub(input.Text, "%s+", ""))
+        local points, duration, category
 
-        if entered == MASTER_KEY then
-            if State.UsedKeys[entered] then
+        if key == MASTER_KEY then
+            if State.UsedKeys[key] then
                 errorLabel.Text = "KEY JÁ UTILIZADA NESTA SESSÃO"
                 activating = false
                 return
             end
-            points = 50
-            category = "MASTER"
+            points, category = 50, "MASTER"
         else
-            local data = KEY_DATABASE[entered]
+            local data = KEY_DATABASE[key]
             if not data then
                 errorLabel.Text = "LICENÇA INVÁLIDA"
                 activating = false
                 return
             end
-            if State.UsedKeys[entered] then
+            if State.UsedKeys[key] then
                 errorLabel.Text = "KEY JÁ UTILIZADA NESTA SESSÃO"
                 activating = false
                 return
             end
             points = data.Points
+            duration = data.Duration
             category = data.Category
-            if data.Duration then
-                expiration = os.time() + data.Duration
-            end
         end
 
-        State.UsedKeys[entered] = true
+        State.UsedKeys[key] = true
         State.LicensePoints = points
         State.LicenseType = category
-        State.Expiration = expiration
+        -- Client-local countdown. It is not stored in a DataStore and resets if the client leaves.
+        State.Expiration = duration and (os.time() + duration) or nil
         State.Licensed = true
 
         Tween(card, 0.18, {BackgroundTransparency = 1})
@@ -2244,7 +2657,15 @@ local function CreateLicenseScreen()
         CreateMain()
         CreateFloatingButton()
 
-        -- License timer, once per second only.
+        -- First round-role scan immediately after the UI exists.
+        task.defer(ScanRoles)
+
+        if not State.IsAdmin then
+            Notify("MODO VISUAL: FUNÇÕES ADMINISTRATIVAS BLOQUEADAS")
+        else
+            Notify("COSMIC DEMON V1 BETA INICIADO")
+        end
+
         task.spawn(function()
             while State.Running and State.Expiration do
                 local remaining = State.Expiration - os.time()
@@ -2255,30 +2676,30 @@ local function CreateLicenseScreen()
                     return
                 end
 
-                local h = math.floor(remaining / 3600)
-                local m = math.floor((remaining % 3600) / 60)
-                local s = remaining % 60
+                local hours = math.floor(remaining / 3600)
+                local minutes = math.floor((remaining % 3600) / 60)
+                local seconds = remaining % 60
 
                 if State.LicenseLabel and State.LicenseLabel.Parent then
-                    State.LicenseLabel.Text = string.format("%02d:%02d:%02d", h, m, s)
+                    State.LicenseLabel.Text = string.format("%02d:%02d:%02d", hours, minutes, seconds)
                 end
                 task.wait(1)
             end
         end)
     end
 
-    Connect(activate.Activated, activateLicense)
+    Connect(activate.Activated, ActivateLicense)
     Connect(input.FocusLost, function(enterPressed)
-        if enterPressed then activateLicense() end
+        if enterPressed then ActivateLicense() end
     end)
 end
 
 --============================================================
--- 19. START
+-- 25. INITIALIZE
 --============================================================
 
 CreateLicenseScreen()
 
 --============================================================
--- END COSMIC DEMON LOCAL V11
+-- END COSMIC DEMON V1 BETA
 --============================================================
