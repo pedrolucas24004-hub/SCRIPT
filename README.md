@@ -1,6 +1,6 @@
 --[[
 ============================================================
-              8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA SERIF BOLD
+              8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA PLUS 25
                     SINGLE LOCALSCRIPT
 ============================================================
 Place: StarterPlayer > StarterPlayerScripts
@@ -24,7 +24,9 @@ Included:
 - Local speed, fly, adjustable fly speed, event-driven noclip and spawn teleport
 - Local test godmode (server may override it)
 - Hide other PlayerGui ScreenGuis and supported CoreGui elements
-- Local demo keys: 1 / 7 / 30 days / lifetime
+- Local demo keys: 1 / 7 / 30 days / lifetime, with a client-side expiry timer
+- 25 extra controls: aim options, local tool cooldown helper, CoreGui toggles and diagnostics
+- Short animated loading screen before the license card
 
 AUTHORIZATION:
 The local interface and local test controls are enabled when
@@ -69,7 +71,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local CONFIG = {
     Name = "8 BIT X MURDER MYSTERY",
-    Version = "V1 BETA - 8 BIT X MURDER MYSTERY ARCADE",
+    Version = "V1 BETA - PLUS 25 / LOADING / AIM TOOL",
 
     -- Accepts the supplied PlaceId or UniverseId.
     AllowedExperienceId = 142823291,
@@ -103,6 +105,8 @@ local CONFIG = {
     AutoFarmInterval = 0.65,
     AutoFarmMaxDistance = 500,
     AutoFarmBehindOffset = 3.25,
+    ToolRepeatInterval = 0.16,
+    UtilityRefreshRate = 0.25,
 
 }
 
@@ -208,6 +212,33 @@ local State = {
         cameraHUD = false,
         lowEffects = false,
 
+        -- 25 additional controls / diagnostics.
+        aimThroughWalls = false,
+        aimTeamCheck = false,
+        aimHeadTarget = true,
+        aimPrediction = false,
+        noToolCooldown = false,
+        hideChatOnly = false,
+        hidePlayerListOnly = false,
+        hideBackpackOnly = false,
+        hideHealthOnly = false,
+        hideEmotesOnly = false,
+        showCurrentTool = false,
+        showTeam = false,
+        showJumpPower = false,
+        showMoveDirection = false,
+        showHumanoidState = false,
+        showRigType = false,
+        showAccountAge = false,
+        showPlaceId = false,
+        showGameId = false,
+        showTimeOfDay = false,
+        showGravity = false,
+        showCameraMode = false,
+        showCameraZoom = false,
+        showToolStatus = false,
+        showServerTime = false,
+
         speed = false,
         fly = false,
         noclip = false,
@@ -290,6 +321,8 @@ local State = {
     AutoFarmLastNotice = 0,
     CurrentAimTarget = nil,
     LastAimAcquire = 0,
+    LastToolRepeat = 0,
+    OriginalToolEnabled = {},
 
     LastRoundId = nil,
     LastRoundActive = nil,
@@ -449,7 +482,7 @@ local function Label(parent, text, size, position, font, color)
         Text = text,
         TextColor3 = color or COLORS.White,
         Font = font or Enum.Font.Gotham,
-        TextSize = 13,
+        TextSize = 15,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextYAlignment = Enum.TextYAlignment.Center,
         BorderSizePixel = 0,
@@ -1642,10 +1675,25 @@ AimRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
 AimRaycastParams.IgnoreWater = true
 
 local function IsTargetVisible(camera, character, root)
+    -- In the supplied authorized experience, this toggle allows the local
+    -- camera aid to retain a target even when world geometry blocks the ray.
+    if State.IsAdmin and State.Features.aimThroughWalls then
+        return true
+    end
     AimRaycastParams.FilterDescendantsInstances = {LocalPlayer.Character}
     local direction = root.Position - camera.CFrame.Position
     local result = workspace:Raycast(camera.CFrame.Position, direction, AimRaycastParams)
     return result == nil or result.Instance:IsDescendantOf(character)
+end
+
+local function GetAimPart(character)
+    if not character then return nil end
+    if State.Features.aimHeadTarget then
+        return character:FindFirstChild("Head")
+            or character:FindFirstChild("HumanoidRootPart")
+    end
+    return character:FindFirstChild("HumanoidRootPart")
+        or character:FindFirstChild("Head")
 end
 
 local function FindAimTarget()
@@ -1667,9 +1715,11 @@ local function FindAimTarget()
         if player ~= LocalPlayer then
             local character = player.Character
             local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-            local root = character and (character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart"))
+            local root = GetAimPart(character)
+            local sameTeam = State.Features.aimTeamCheck
+                and LocalPlayer.Team ~= nil and player.Team == LocalPlayer.Team
 
-            if humanoid and humanoid.Health > 0 and root then
+            if humanoid and humanoid.Health > 0 and root and not sameTeam then
                 local screenPoint, onScreen = camera:WorldToViewportPoint(root.Position)
                 if onScreen and screenPoint.Z > 0 and IsTargetVisible(camera, character, root) then
                     local distance = (Vector2.new(screenPoint.X, screenPoint.Y) - mousePosition).Magnitude
@@ -1699,10 +1749,7 @@ local function UpdateAimAssist(deltaTime)
     local target = State.CurrentAimTarget
     local targetCharacter = target and target.Character
     local targetHumanoid = targetCharacter and targetCharacter:FindFirstChildOfClass("Humanoid")
-    local targetRoot = targetCharacter and (
-        targetCharacter:FindFirstChild("Head")
-        or targetCharacter:FindFirstChild("HumanoidRootPart")
-    )
+    local targetRoot = GetAimPart(targetCharacter)
 
     -- Keep the lock active until the user clicks M2 again. If the current
     -- player leaves, dies, or respawns without a valid root, acquire another.
@@ -1724,10 +1771,7 @@ local function UpdateAimAssist(deltaTime)
     end
 
     local character = target.Character
-    local head = character and (
-        character:FindFirstChild("Head")
-        or character:FindFirstChild("HumanoidRootPart")
-    )
+    local head = GetAimPart(character)
 
     if not head then
         State.CurrentAimTarget = nil
@@ -1742,7 +1786,11 @@ local function UpdateAimAssist(deltaTime)
     end
 
     local origin = camera.CFrame.Position
-    local desired = CFrame.lookAt(origin, head.Position)
+    local aimPosition = head.Position
+    if State.Features.aimPrediction and head:IsA("BasePart") then
+        aimPosition += head.AssemblyLinearVelocity * 0.10
+    end
+    local desired = CFrame.lookAt(origin, aimPosition)
     local alpha = math.clamp(
         deltaTime / math.max(CONFIG.AimSmoothness, 0.01),
         0,
@@ -1762,6 +1810,12 @@ local function RefreshCharacter(character)
     State.Root = nil
 
     StopFly()
+    for tool, wasEnabled in pairs(State.OriginalToolEnabled) do
+        if tool and tool.Parent then
+            pcall(function() tool.Enabled = wasEnabled end)
+        end
+    end
+    table.clear(State.OriginalToolEnabled)
     if State.NoclipConnection then
         State.NoclipConnection:Disconnect()
         State.NoclipConnection = nil
@@ -2313,7 +2367,7 @@ State.RoleAlertFrame = RoleAlertFrame
 
 local UtilityHUD = New("Frame", {
     Name = "EightBitLocalUtilityHUD",
-    Size = UDim2.fromOffset(210, 142),
+    Size = UDim2.fromOffset(245, 260),
     Position = UDim2.new(0, 12, 1, -154),
     BackgroundColor3 = COLORS.Background,
     BackgroundTransparency = 0.10,
@@ -2343,7 +2397,9 @@ local UtilityHUDText = Label(
     Enum.Font.GrenzeGotisch,
     COLORS.White
 )
-UtilityHUDText.TextSize = 10
+UtilityHUDText.TextSize = 11
+UtilityHUDText.TextYAlignment = Enum.TextYAlignment.Top
+UtilityHUDText.TextWrapped = true
 UtilityHUDText.TextYAlignment = Enum.TextYAlignment.Top
 UtilityHUDText.ZIndex = 701
 
@@ -2422,6 +2478,65 @@ local function UpdateUtilityHUD(fpsValue)
         table.insert(lines, "CAMERA FOV: " .. (camera and tostring(math.floor(camera.FieldOfView + 0.5)) or "--"))
     end
 
+    local tool = character and character:FindFirstChildOfClass("Tool")
+    if features.showCurrentTool then
+        table.insert(lines, "TOOL: " .. (tool and tool.Name or "NONE"))
+    end
+    if features.showTeam then
+        table.insert(lines, "TEAM: " .. (LocalPlayer.Team and LocalPlayer.Team.Name or "NONE"))
+    end
+    if features.showJumpPower then
+        table.insert(lines, "JUMP: " .. (humanoid and tostring(math.floor(humanoid.JumpPower + 0.5)) or "--"))
+    end
+    if features.showMoveDirection then
+        local direction = humanoid and humanoid.MoveDirection or Vector3.zero
+        table.insert(lines, string.format("MOVE: %.2f / %.2f / %.2f", direction.X, direction.Y, direction.Z))
+    end
+    if features.showHumanoidState then
+        local stateName = "--"
+        if humanoid then
+            local ok, value = pcall(function() return humanoid:GetState().Name end)
+            if ok then stateName = value end
+        end
+        table.insert(lines, "STATE: " .. stateName)
+    end
+    if features.showRigType then
+        local rig = humanoid and humanoid.RigType and humanoid.RigType.Name or "--"
+        table.insert(lines, "RIG: " .. rig)
+    end
+    if features.showAccountAge then
+        table.insert(lines, "ACCOUNT AGE: " .. tostring(LocalPlayer.AccountAge) .. " DAYS")
+    end
+    if features.showPlaceId then
+        table.insert(lines, "PLACE: " .. tostring(game.PlaceId))
+    end
+    if features.showGameId then
+        table.insert(lines, "GAME: " .. tostring(game.GameId))
+    end
+    if features.showTimeOfDay then
+        table.insert(lines, "TIME OF DAY: " .. tostring(game:GetService("Lighting").TimeOfDay))
+    end
+    if features.showGravity then
+        table.insert(lines, "GRAVITY: " .. tostring(math.floor(workspace.Gravity + 0.5)))
+    end
+    if features.showCameraMode then
+        table.insert(lines, "CAMERA: " .. tostring(LocalPlayer.CameraMode.Name))
+    end
+    if features.showCameraZoom then
+        local zoom = 0
+        if root then
+            local camera = workspace.CurrentCamera
+            if camera then zoom = math.floor((camera.CFrame.Position - root.Position).Magnitude + 0.5) end
+        end
+        table.insert(lines, "ZOOM: " .. tostring(zoom))
+    end
+    if features.showToolStatus then
+        table.insert(lines, "TOOL STATUS: " .. (tool and (tool.Enabled and "ENABLED" or "DISABLED") or "NO TOOL"))
+    end
+    if features.showServerTime then
+        table.insert(lines, "SERVER TIME: " .. tostring(math.floor(workspace:GetServerTimeNow())))
+    end
+
     UtilityHUD.Visible = #lines > 0
     UtilityHUDText.Text = table.concat(lines, "\n")
 end
@@ -2432,8 +2547,8 @@ end
 
 local function SetFeature(id, enabled)
     if not State.IsAdmin and (
-        id == "aimAssist" or id == "espThroughWalls" or id == "speed"
-        or id == "fly" or id == "noclip" or id == "godmode"
+        id == "aimAssist" or id == "aimThroughWalls" or id == "noToolCooldown"
+        or id == "espThroughWalls" or id == "speed" or id == "fly" or id == "noclip" or id == "godmode"
         or id == "autoFarm"
     ) then
         Notify("FUNÇÃO ADMINISTRATIVA: SOMENTE NO SEU JOGO")
@@ -2450,8 +2565,45 @@ local function SetFeature(id, enabled)
                 State.CurrentAimTarget = nil
                 State.LastAimAcquire = 0
             end
+        elseif id == "noToolCooldown" then
+            if not enabled then
+                for tool, wasEnabled in pairs(State.OriginalToolEnabled) do
+                    if tool and tool.Parent then
+                        pcall(function() tool.Enabled = wasEnabled end)
+                    end
+                end
+                table.clear(State.OriginalToolEnabled)
+            end
         elseif id == "hideUIs" then
             HideGameUIs(enabled)
+        elseif id == "hideChatOnly" or id == "hidePlayerListOnly"
+            or id == "hideBackpackOnly" or id == "hideHealthOnly"
+            or id == "hideEmotesOnly" then
+            local coreMap = {
+                hideChatOnly = Enum.CoreGuiType.Chat,
+                hidePlayerListOnly = Enum.CoreGuiType.PlayerList,
+                hideBackpackOnly = Enum.CoreGuiType.Backpack,
+                hideHealthOnly = Enum.CoreGuiType.Health,
+                hideEmotesOnly = Enum.CoreGuiType.EmotesMenu,
+            }
+            local coreType = coreMap[id]
+            if coreType then
+                if enabled then
+                    if State.CoreGuiStates[coreType] == nil then
+                        local ok, wasEnabled = pcall(function()
+                            return StarterGui:GetCoreGuiEnabled(coreType)
+                        end)
+                        if ok then State.CoreGuiStates[coreType] = wasEnabled end
+                    end
+                    pcall(function() StarterGui:SetCoreGuiEnabled(coreType, false) end)
+                else
+                    local wasEnabled = State.CoreGuiStates[coreType]
+                    if wasEnabled ~= nil then
+                        pcall(function() StarterGui:SetCoreGuiEnabled(coreType, wasEnabled) end)
+                        State.CoreGuiStates[coreType] = nil
+                    end
+                end
+            end
         elseif id == "fovCircle" then
             FOVCircle.Visible = enabled
         elseif id == "crosshair" then
@@ -2512,8 +2664,8 @@ end
 --============================================================
 
 local function CreateSectionLabel(parent, text)
-    local label = Label(parent, text, UDim2.new(1, -8, 0, 22), UDim2.fromOffset(0, 0), Enum.Font.GothamBold, COLORS.Bright)
-    label.TextSize = 9
+    local label = Label(parent, text, UDim2.new(1, -8, 0, 24), UDim2.fromOffset(0, 0), Enum.Font.GothamBold, COLORS.Bright)
+    label.TextSize = 11
     return label
 end
 
@@ -2524,7 +2676,7 @@ local function CreateActionButton(parent, text, callback)
         Text = text,
         TextColor3 = COLORS.White,
         Font = Enum.Font.GothamBold,
-        TextSize = 9,
+        TextSize = 10,
         AutoButtonColor = false,
     }, parent)
     Corner(button, 6)
@@ -2542,18 +2694,18 @@ end
 
 local function CreateToggleRow(parent, feature)
     local row = New("Frame", {
-        Size = UDim2.new(1, -8, 0, 40),
+        Size = UDim2.new(1, -8, 0, 44),
         BackgroundColor3 = COLORS.Background,
         BorderSizePixel = 0,
     }, parent)
     Corner(row, 6)
     local rowStroke = Stroke(row, COLORS.DarkGray, 0.7)
 
-    local title = Label(row, feature.Name, UDim2.new(1, -105, 0, 18), UDim2.fromOffset(10, 2), Enum.Font.GothamBold, COLORS.White)
-    title.TextSize = 9
+    local title = Label(row, feature.Name, UDim2.new(1, -105, 0, 20), UDim2.fromOffset(10, 2), Enum.Font.GothamBold, COLORS.White)
+    title.TextSize = 11
 
-    local desc = Label(row, feature.Description, UDim2.new(1, -105, 0, 13), UDim2.fromOffset(10, 22), Enum.Font.Gotham, COLORS.Gray)
-    desc.TextSize = 8
+    local desc = Label(row, feature.Description, UDim2.new(1, -105, 0, 16), UDim2.fromOffset(10, 24), Enum.Font.Gotham, COLORS.Gray)
+    desc.TextSize = 9
 
     local unlocked = IsUnlocked(feature.Level)
     local toggle = New("TextButton", {
@@ -2563,7 +2715,7 @@ local function CreateToggleRow(parent, feature)
         Text = unlocked and "" or "LOCK",
         TextColor3 = COLORS.Bright,
         Font = Enum.Font.GothamBold,
-        TextSize = 7,
+        TextSize = 8,
         AutoButtonColor = false,
     }, row)
     Corner(toggle, 20)
@@ -2625,11 +2777,11 @@ local function CreateValueControl(parent, titleText, initial, minValue, maxValue
     Stroke(holder, COLORS.DarkGray, 0.6)
 
     local title = Label(holder, titleText, UDim2.new(1, -120, 0, 20), UDim2.fromOffset(10, 2), Enum.Font.GothamBold, COLORS.White)
-    title.TextSize = 9
+    title.TextSize = 10
 
     local valueLabel = Label(holder, tostring(initial), UDim2.fromOffset(70, 20), UDim2.new(1, -80, 0, 2), Enum.Font.Code, COLORS.Bright)
     valueLabel.TextXAlignment = Enum.TextXAlignment.Right
-    valueLabel.TextSize = 9
+    valueLabel.TextSize = 10
 
     local minus = New("TextButton", {
         Size = UDim2.fromOffset(32, 20),
@@ -2776,7 +2928,7 @@ local function CreateMain()
     local pages = {}
     State.Pages = pages
 
-    local catalogNames = {"AUXILIO", "VISUAIS", "MOVIMENTO", "CONFIGURAÇÕES", "SUPORTE"}
+    local catalogNames = {"AUXILIO", "VISUAIS", "MOVIMENTO", "UTILITÁRIOS", "CONFIGURAÇÕES", "SUPORTE"}
 
     for _, name in ipairs(catalogNames) do
         local page = New("ScrollingFrame", {
@@ -2815,8 +2967,18 @@ local function CreateMain()
     local aux = pages.AUXILIO
     CreateSectionLabel(aux, "AIM ASSIST")
     CreateToggleRow(aux, {Id = "aimAssist", Name = "AIMBOT / AIM LOCK", Description = "Clique M2 para travar; clique M2 novamente para soltar", Level = 10})
+    CreateToggleRow(aux, {Id = "aimThroughWalls", Name = "AIM ASSIST THROUGH WALLS", Description = "Mantém a seleção mesmo com obstrução", Level = 40})
+    CreateToggleRow(aux, {Id = "aimTeamCheck", Name = "TEAM CHECK", Description = "Ignora jogadores do mesmo time", Level = 10})
+    CreateToggleRow(aux, {Id = "aimHeadTarget", Name = "ALVO: HEAD", Description = "Prioriza Head; desligado usa RootPart", Level = 10})
+    CreateToggleRow(aux, {Id = "aimPrediction", Name = "AIM PREDICTION", Description = "Compensa levemente o movimento do alvo", Level = 25})
+    CreateToggleRow(aux, {Id = "noToolCooldown", Name = "NO TOOL COOLDOWN (LOCAL)", Description = "Reativa Tool local; segure M1 para repetir", Level = 40})
     CreateToggleRow(aux, {Id = "roleAlert", Name = "ROLE ALERT", Description = "Aviso de 3 segundos ao detectar papel", Level = 10})
     CreateToggleRow(aux, {Id = "hideUIs", Name = "HIDE GAME UIS", Description = "Esconde UIs do jogo, mantendo o COSMIC", Level = 10})
+    CreateToggleRow(aux, {Id = "hideChatOnly", Name = "HIDE CHAT", Description = "Esconde somente o chat padrão", Level = 10})
+    CreateToggleRow(aux, {Id = "hidePlayerListOnly", Name = "HIDE PLAYER LIST", Description = "Esconde somente a lista de jogadores", Level = 10})
+    CreateToggleRow(aux, {Id = "hideBackpackOnly", Name = "HIDE BACKPACK", Description = "Esconde somente a hotbar padrão", Level = 10})
+    CreateToggleRow(aux, {Id = "hideHealthOnly", Name = "HIDE HEALTH UI", Description = "Esconde somente a interface de vida", Level = 10})
+    CreateToggleRow(aux, {Id = "hideEmotesOnly", Name = "HIDE EMOTES", Description = "Esconde somente o menu de emotes", Level = 10})
     CreateToggleRow(aux, {Id = "fovCircle", Name = "FOV CIRCLE", Description = "Círculo visual de seleção", Level = 10})
     CreateToggleRow(aux, {Id = "crosshair", Name = "CROSSHAIR", Description = "Mira central personalizada", Level = 10})
     CreateSectionLabel(aux, "KILLER TOOLS")
@@ -2857,6 +3019,38 @@ local function CreateMain()
     end)
     CreateActionButton(movement, "VOLTAR À POSIÇÃO ANTERIOR", function()
         if ReturnToPreviousPosition() then Notify("POSIÇÃO RESTAURADA") else Notify("NENHUMA POSIÇÃO SALVA") end
+    end)
+
+    -- UTILITÁRIOS: 15 additional local diagnostics. (25 new controls are distributed across AUXILIO and this page.)
+    local utilities = pages["UTILITÁRIOS"]
+    CreateSectionLabel(utilities, "HUD / DIAGNÓSTICO")
+
+    local utilityFeatures = {
+        {Id = "showCurrentTool", Name = "TOOL ATUAL", Description = "Nome da ferramenta equipada"},
+        {Id = "showTeam", Name = "TEAM HUD", Description = "Equipe atual"},
+        {Id = "showJumpPower", Name = "JUMP POWER HUD", Description = "Poder de pulo atual"},
+        {Id = "showMoveDirection", Name = "MOVE DIRECTION", Description = "Direção de movimento"},
+        {Id = "showHumanoidState", Name = "HUMANOID STATE", Description = "Estado atual do Humanoid"},
+        {Id = "showRigType", Name = "RIG TYPE", Description = "R6 ou R15"},
+        {Id = "showAccountAge", Name = "ACCOUNT AGE", Description = "Idade da conta em dias"},
+        {Id = "showPlaceId", Name = "PLACE ID HUD", Description = "ID do lugar atual"},
+        {Id = "showGameId", Name = "GAME ID HUD", Description = "ID da experiência"},
+        {Id = "showTimeOfDay", Name = "TIME OF DAY", Description = "Horário configurado no mapa"},
+        {Id = "showGravity", Name = "GRAVITY HUD", Description = "Gravidade do Workspace"},
+        {Id = "showCameraMode", Name = "CAMERA MODE", Description = "Modo de câmera local"},
+        {Id = "showCameraZoom", Name = "CAMERA ZOOM", Description = "Distância atual de zoom"},
+        {Id = "showToolStatus", Name = "TOOL STATUS", Description = "Tool e estado Enabled"},
+        {Id = "showServerTime", Name = "SERVER TIME", Description = "Tempo de servidor aproximado"},
+    }
+
+    for _, feature in ipairs(utilityFeatures) do
+        feature.Level = 10
+        CreateToggleRow(utilities, feature)
+    end
+
+    CreateActionButton(utilities, "ATUALIZAR HUD AGORA", function()
+        UpdateUtilityHUD(0)
+        Notify("HUD ATUALIZADO")
     end)
 
     -- SUPORTE.
@@ -2990,6 +3184,7 @@ local function CreateMain()
         AUXILIO = "◎",
         VISUAIS = "◈",
         MOVIMENTO = "↗",
+        ["UTILITÁRIOS"] = "✧",
         ["CONFIGURAÇÕES"] = "⚙",
         SUPORTE = "✉",
     }
@@ -3367,6 +3562,27 @@ Connect(RunService.RenderStepped, function(deltaTime)
         UpdatePlayerESP()
     end
 
+    -- Client-side Tool cooldown helper. It re-enables the equipped Tool and,
+    -- while the player holds M1, repeats Tool:Activate at a conservative rate.
+    -- A server-side weapon cooldown/validation can still reject activations.
+    if State.Features.noToolCooldown and State.IsAdmin then
+        local character = LocalPlayer.Character
+        local equippedTool = character and character:FindFirstChildOfClass("Tool")
+        if equippedTool then
+            if State.OriginalToolEnabled[equippedTool] == nil then
+                State.OriginalToolEnabled[equippedTool] = equippedTool.Enabled
+            end
+            if not equippedTool.Enabled then
+                equippedTool.Enabled = true
+            end
+            if UserInputService:IsMouseButtonPressed(Enum.UserInputType.MouseButton1)
+                and os.clock() - State.LastToolRepeat >= CONFIG.ToolRepeatInterval then
+                State.LastToolRepeat = os.clock()
+                pcall(function() equippedTool:Activate() end)
+            end
+        end
+    end
+
     -- Role scanning is separate and slower than the ESP renderer.
     if roleAccumulator >= CONFIG.RoleScanRate then
         roleAccumulator = 0
@@ -3425,6 +3641,12 @@ local function Shutdown()
     end)
 
     StopFly()
+    for tool, wasEnabled in pairs(State.OriginalToolEnabled) do
+        if tool and tool.Parent then
+            pcall(function() tool.Enabled = wasEnabled end)
+        end
+    end
+    table.clear(State.OriginalToolEnabled)
     if State.NoclipConnection then
         State.NoclipConnection:Disconnect()
         State.NoclipConnection = nil
@@ -3437,7 +3659,8 @@ local function Shutdown()
     end
     ClearRoleCache()
 
-    if State.Features.hideUIs then
+    if State.Features.hideUIs or next(State.CoreGuiStates) ~= nil
+        or next(State.HiddenScreenGuis) ~= nil then
         HideGameUIs(false)
     end
 
@@ -3632,11 +3855,101 @@ local function CreateLicenseScreen()
 end
 
 --============================================================
--- 25. INITIALIZE
+-- 25. LOADING SCREEN
 --============================================================
 
-CreateLicenseScreen()
+local function CreateLoadingScreen()
+    local loader = New("Frame", {
+        Name = "EightBitLoading",
+        Size = UDim2.fromScale(1, 1),
+        BackgroundColor3 = COLORS.Background,
+        BackgroundTransparency = 0.03,
+        BorderSizePixel = 0,
+        ZIndex = 900,
+    }, Screen)
+
+    local card = New("Frame", {
+        Size = UDim2.fromOffset(340, 158),
+        AnchorPoint = Vector2.new(0.5, 0.5),
+        Position = UDim2.fromScale(0.5, 0.5),
+        BackgroundColor3 = COLORS.Panel,
+        BorderSizePixel = 0,
+        ZIndex = 901,
+    }, loader)
+    Corner(card, 10)
+    Stroke(card, COLORS.Bright, 1.3)
+
+    local title = Label(card, "8 BIT X", UDim2.new(1, -24, 0, 36), UDim2.fromOffset(12, 13), Enum.Font.Bodoni, COLORS.White)
+    title.TextSize = 25
+    title.TextXAlignment = Enum.TextXAlignment.Center
+    title.ZIndex = 902
+
+    local subtitle = Label(card, "MURDER MYSTERY  /  V1 BETA", UDim2.new(1, -24, 0, 18), UDim2.fromOffset(12, 49), Enum.Font.Bodoni, COLORS.Bright)
+    subtitle.TextSize = 12
+    subtitle.TextXAlignment = Enum.TextXAlignment.Center
+    subtitle.ZIndex = 902
+
+    local status = Label(card, "CARREGANDO INTERFACE...", UDim2.new(1, -30, 0, 18), UDim2.fromOffset(15, 77), Enum.Font.Bodoni, COLORS.Gray)
+    status.TextSize = 11
+    status.TextXAlignment = Enum.TextXAlignment.Center
+    status.ZIndex = 902
+
+    local track = New("Frame", {
+        Size = UDim2.new(1, -40, 0, 7),
+        Position = UDim2.fromOffset(20, 111),
+        BackgroundColor3 = COLORS.Panel3,
+        BorderSizePixel = 0,
+        ZIndex = 902,
+    }, card)
+    Corner(track, 8)
+
+    local fill = New("Frame", {
+        Size = UDim2.fromScale(0, 1),
+        BackgroundColor3 = COLORS.Bright,
+        BorderSizePixel = 0,
+        ZIndex = 903,
+    }, track)
+    Corner(fill, 8)
+
+    local percent = Label(card, "0%", UDim2.fromOffset(50, 17), UDim2.new(1, -62, 0, 124), Enum.Font.Bodoni, COLORS.White)
+    percent.TextSize = 11
+    percent.TextXAlignment = Enum.TextXAlignment.Right
+    percent.ZIndex = 903
+
+    local stages = {
+        "CARREGANDO INTERFACE...",
+        "INICIALIZANDO CATÁLOGOS...",
+        "CARREGANDO ESTRELAS...",
+        "VERIFICANDO LICENÇA LOCAL...",
+        "FINALIZANDO...",
+    }
+
+    for index, stage in ipairs(stages) do
+        if not State.Running then break end
+        status.Text = stage
+        local amount = index / #stages
+        Tween(fill, 0.28, {Size = UDim2.fromScale(amount, 1)})
+        percent.Text = tostring(math.floor(amount * 100)) .. "%"
+        task.wait(0.20)
+    end
+
+    Tween(loader, 0.18, {BackgroundTransparency = 1})
+    Tween(card, 0.18, {BackgroundTransparency = 1})
+    task.wait(0.20)
+    if loader.Parent then loader:Destroy() end
+end
 
 --============================================================
--- END 8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA SERIF BOLD
+-- 26. INITIALIZE
+--============================================================
+
+task.spawn(function()
+    CreateLoadingScreen()
+    if State.Running then
+        CreateLicenseScreen()
+    end
+end)
+
+--============================================================
+-- END 8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA PLUS 25
 --============================================================
