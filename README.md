@@ -52,7 +52,7 @@ LIMITATIONS:
 - Local keys are demonstrative, stored only in client memory, and are not secure licenses.
   Their countdown runs locally while this client session is active; leaving resets the local demo state.
 - No tracer is implemented.
-- GHOST loops animation 80315862997135 locally; the asset must be permitted for this experience and compatible with the avatar rig.
+- GHOST loads animation 80315862997135 with an explicit loading check; missing permission or rig mismatch is reported and the toggle resets cleanly.
 ============================================================
 ]]
 
@@ -339,6 +339,7 @@ local State = {
 
     GhostTrack = nil,
     GhostAnimation = nil,
+    GhostRequestId = 0,
 
     FeatureRefresh = {},
     RoleAnnouncementSent = false,
@@ -1914,6 +1915,8 @@ local function UpdateAimAssist(deltaTime)
     camera.CFrame = camera.CFrame:Lerp(desired, alpha)
 end
 
+local Notify -- forward declaration: Ghost helpers are defined before the notification UI
+
 --============================================================
 -- 14. GHOST ABILITY - REPEATING CHARACTER ANIMATION
 --============================================================
@@ -1921,28 +1924,34 @@ end
 local GHOST_ANIMATION_ID = "rbxassetid://80315862997135"
 
 local function StopGhostAnimation(fadeTime)
+    -- Invalidate any pending asynchronous load before stopping the current track.
+    State.GhostRequestId = (State.GhostRequestId or 0) + 1
+
     local track = State.GhostTrack
     State.GhostTrack = nil
 
     if track then
         pcall(function()
-            if track.IsPlaying then
-                track:Stop(fadeTime or 0.12)
-            end
+            track:Stop(fadeTime or 0.12)
         end)
-        pcall(function() track:Destroy() end)
+        pcall(function()
+            track:Destroy()
+        end)
     end
 
     local animation = State.GhostAnimation
     State.GhostAnimation = nil
 
     if animation then
-        pcall(function() animation:Destroy() end)
+        pcall(function()
+            animation:Destroy()
+        end)
     end
 end
 
 local function PlayGhostAnimation()
     StopGhostAnimation(0)
+    local requestId = State.GhostRequestId
 
     local character = LocalPlayer.Character
     local humanoid = character and character:FindFirstChildOfClass("Humanoid")
@@ -1952,15 +1961,23 @@ local function PlayGhostAnimation()
         return false
     end
 
-    -- Roblox normally creates Animator on the server. Wait briefly for it;
-    -- create a local fallback only so the animation can still preview locally.
+    -- Use the Animator created by Roblox/server. A client-created Animator
+    -- is not a reliable substitute for a character Animator in live games.
     local animator = humanoid:FindFirstChildOfClass("Animator")
     if not animator then
-        animator = humanoid:WaitForChild("Animator", 3)
+        animator = humanoid:WaitForChild("Animator", 5)
     end
-    if not animator then
-        animator = Instance.new("Animator")
-        animator.Parent = humanoid
+
+    if not animator or not animator:IsA("Animator") then
+        Notify("GHOST: ANIMATOR NÃO ENCONTRADO NO PERSONAGEM")
+        warn("COSMIC DEMON GHOST: Humanoid sem Animator replicado.")
+        return false
+    end
+
+    if not State.Running or not State.Features.ghost
+        or State.GhostRequestId ~= requestId
+        or LocalPlayer.Character ~= character then
+        return false
     end
 
     local animation = Instance.new("Animation")
@@ -1974,8 +1991,8 @@ local function PlayGhostAnimation()
 
     if not loaded or not trackOrError then
         StopGhostAnimation(0)
-        warn("COSMIC DEMON GHOST: não foi possível carregar a animação:", trackOrError)
-        Notify("GHOST: FALHA AO CARREGAR ANIMAÇÃO")
+        warn("COSMIC DEMON GHOST: LoadAnimation falhou:", trackOrError)
+        Notify("GHOST: NÃO FOI POSSÍVEL CARREGAR A ANIMAÇÃO")
         return false
     end
 
@@ -1985,17 +2002,75 @@ local function PlayGhostAnimation()
     local played, playError = pcall(function()
         track.Looped = true
         track.Priority = Enum.AnimationPriority.Action
-        track:Play(0.15, 1, 1)
+        track:Play(0.12, 1, 1)
     end)
 
     if not played then
         StopGhostAnimation(0)
-        warn("COSMIC DEMON GHOST: falha ao iniciar animação:", playError)
+        warn("COSMIC DEMON GHOST: Play falhou:", playError)
         Notify("GHOST: NÃO FOI POSSÍVEL INICIAR")
         return false
     end
 
-    Notify("GHOST ATIVADO — ANIMAÇÃO EM LOOP")
+    -- Keep the toggle ON while Roblox fetches the animation. If the asset
+    -- never loads (private/deleted/wrong rig), turn the toggle back OFF and
+    -- tell the user the actual likely cause instead of silently failing.
+    Notify("GHOST: CARREGANDO ANIMAÇÃO...")
+
+    task.spawn(function()
+        local deadline = os.clock() + 8
+
+        while State.Running
+            and State.Features.ghost
+            and State.GhostRequestId == requestId
+            and State.GhostTrack == track
+            and os.clock() < deadline do
+
+            local length = 0
+            local ok = pcall(function()
+                length = track.Length
+            end)
+
+            if ok and length > 0 then
+                Notify("GHOST ATIVADO — ANIMAÇÃO EM LOOP")
+                return
+            end
+
+            task.wait(0.15)
+        end
+
+        if State.Running
+            and State.Features.ghost
+            and State.GhostRequestId == requestId
+            and State.GhostTrack == track then
+
+            local length = 0
+            pcall(function()
+                length = track.Length
+            end)
+
+            if length <= 0 then
+                State.Features.ghost = false
+                StopGhostAnimation(0)
+
+                local refresh = State.FeatureRefresh
+                    and State.FeatureRefresh.ghost
+
+                if refresh then
+                    pcall(refresh)
+                end
+
+                warn(
+                    "COSMIC DEMON GHOST: a animação não carregou. " ..
+                    "Verifique se o ID 80315862997135 existe, é uma animação, " ..
+                    "é compatível com o rig (R6/R15) e está autorizada para esta experiência."
+                )
+
+                Notify("GHOST: ANIMAÇÃO BLOQUEADA OU INCOMPATÍVEL — VERIFIQUE O ASSET ID")
+            end
+        end
+    end)
+
     return true
 end
 
@@ -2202,7 +2277,7 @@ New("UIListLayout", {
     SortOrder = Enum.SortOrder.LayoutOrder,
 }, NotificationHolder)
 
-local function Notify(message)
+Notify = function(message)
     if not State.Running or not State.Features.notifications then return end
 
     local item = New("Frame", {
@@ -2799,7 +2874,10 @@ local function SetFeature(id, enabled)
     local ok, result = pcall(function()
         if id == "ghost" then
             if enabled then
-                if not PlayGhostAnimation() then return false end
+                if not PlayGhostAnimation() then
+                    State.Features.ghost = false
+                    return false
+                end
             else
                 StopGhostAnimation(0.15)
                 Notify("GHOST DESATIVADO")
