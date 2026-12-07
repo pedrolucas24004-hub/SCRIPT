@@ -1,6 +1,6 @@
 --[[
 ============================================================
-              COSMIC DEMON V1 BETA - AUTO FARM + ROLE CHAT + ESP WHITE
+              8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA
                     SINGLE LOCALSCRIPT
 ============================================================
 Place: StarterPlayer > StarterPlayerScripts
@@ -68,19 +68,19 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 --============================================================
 
 local CONFIG = {
-    Name = "COSMIC DEMON",
-    Version = "V1 BETA BLACK STAR - AUTO FARM + ROLE CHAT",
+    Name = "8 BIT X MURDER MYSTERY",
+    Version = "V1 BETA - 8 BIT X MURDER MYSTERY ARCADE",
 
     -- Accepts the supplied PlaceId or UniverseId.
     AllowedExperienceId = 142823291,
 
-    Width = 660,
-    Height = 445,
-    CompactWidth = 575,
-    CompactHeight = 395,
+    Width = 575, -- compact default
+    Height = 395, -- compact default
+    CompactWidth = 525,
+    CompactHeight = 355,
 
     MenuKey = Enum.KeyCode.RightControl,
-    StarCount = 34,
+    StarCount = 30,
 
     ESPUpdateRate = 1 / 30, -- stable 30 Hz overlay refresh
     RoleScanRate = 0.20, -- fast fallback scan; inventory events trigger immediate rechecks
@@ -129,7 +129,7 @@ local EXPERIENCE_AUTHORIZED = IsAllowedExperience()
 
 if not EXPERIENCE_AUTHORIZED then
     warn(string.format(
-        "COSMIC DEMON V1 BETA: ID não corresponde. Permitido=%s | PlaceId=%s | GameId=%s",
+        "8 BIT X MURDER MYSTERY V1 BETA: ID não corresponde. Permitido=%s | PlaceId=%s | GameId=%s",
         tostring(ALLOWED_ID),
         tostring(CURRENT_PLACE_ID),
         tostring(CURRENT_UNIVERSE_ID)
@@ -138,16 +138,16 @@ if not EXPERIENCE_AUTHORIZED then
 end
 
 local COLORS = {
-    Background = Color3.fromRGB(4, 4, 6),
-    Panel = Color3.fromRGB(12, 10, 13),
-    Panel2 = Color3.fromRGB(21, 15, 19),
-    Panel3 = Color3.fromRGB(29, 17, 22),
-    Red = Color3.fromRGB(180, 16, 48),
-    Bright = Color3.fromRGB(245, 35, 70),
-    DarkRed = Color3.fromRGB(67, 6, 20),
-    White = Color3.fromRGB(245, 240, 243),
-    Gray = Color3.fromRGB(148, 132, 140),
-    DarkGray = Color3.fromRGB(65, 55, 61),
+    Background = Color3.fromRGB(5, 4, 10),
+    Panel = Color3.fromRGB(13, 10, 20),
+    Panel2 = Color3.fromRGB(24, 17, 36),
+    Panel3 = Color3.fromRGB(37, 24, 55),
+    Red = Color3.fromRGB(132, 67, 205), -- legacy key; now purple
+    Bright = Color3.fromRGB(194, 139, 255),
+    DarkRed = Color3.fromRGB(52, 25, 78), -- legacy key; now deep purple
+    White = Color3.fromRGB(250, 247, 255),
+    Gray = Color3.fromRGB(157, 145, 174),
+    DarkGray = Color3.fromRGB(68, 56, 84),
     Green = Color3.fromRGB(65, 205, 135),
     Gold = Color3.fromRGB(235, 184, 83),
     SheriffBlue = Color3.fromRGB(45, 145, 255),
@@ -429,13 +429,18 @@ end
 -- 07. SCREEN GUI AND STARFIELD
 --============================================================
 
-local oldGui = PlayerGui:FindFirstChild("CosmicDemonV1Beta_AimToggle")
-if oldGui then
-    oldGui:Destroy()
+for _, oldName in ipairs({
+    "EightBitXMurderMysteryV1Beta",
+    "CosmicDemonV1Beta_AimToggle",
+}) do
+    local oldGui = PlayerGui:FindFirstChild(oldName)
+    if oldGui then
+        oldGui:Destroy()
+    end
 end
 
 local Screen = New("ScreenGui", {
-    Name = "CosmicDemonV1Beta_AimToggle",
+    Name = "EightBitXMurderMysteryV1Beta",
     ResetOnSpawn = false,
     IgnoreGuiInset = true, -- matches WorldToViewportPoint ESP coordinates
     DisplayOrder = 10000,
@@ -2328,7 +2333,7 @@ end
 
 local function CreateActionButton(parent, text, callback)
     local button = New("TextButton", {
-        Size = UDim2.new(1, -8, 0, 36),
+        Size = UDim2.new(1, -8, 0, 32),
         BackgroundColor3 = COLORS.Panel2,
         Text = text,
         TextColor3 = COLORS.White,
@@ -2351,23 +2356,23 @@ end
 
 local function CreateToggleRow(parent, feature)
     local row = New("Frame", {
-        Size = UDim2.new(1, -8, 0, 45),
+        Size = UDim2.new(1, -8, 0, 40),
         BackgroundColor3 = COLORS.Background,
         BorderSizePixel = 0,
     }, parent)
     Corner(row, 6)
     local rowStroke = Stroke(row, COLORS.DarkGray, 0.7)
 
-    local title = Label(row, feature.Name, UDim2.new(1, -105, 0, 20), UDim2.fromOffset(10, 3), Enum.Font.GothamBold, COLORS.White)
+    local title = Label(row, feature.Name, UDim2.new(1, -105, 0, 18), UDim2.fromOffset(10, 2), Enum.Font.GothamBold, COLORS.White)
     title.TextSize = 9
 
-    local desc = Label(row, feature.Description, UDim2.new(1, -105, 0, 15), UDim2.fromOffset(10, 25), Enum.Font.Gotham, COLORS.Gray)
+    local desc = Label(row, feature.Description, UDim2.new(1, -105, 0, 13), UDim2.fromOffset(10, 22), Enum.Font.Gotham, COLORS.Gray)
     desc.TextSize = 8
 
     local unlocked = IsUnlocked(feature.Level)
     local toggle = New("TextButton", {
-        Size = UDim2.fromOffset(44, 22),
-        Position = UDim2.new(1, -54, 0.5, -11),
+        Size = UDim2.fromOffset(42, 20),
+        Position = UDim2.new(1, -52, 0.5, -10),
         BackgroundColor3 = COLORS.Panel2,
         Text = unlocked and "" or "LOCK",
         TextColor3 = COLORS.Bright,
@@ -2378,7 +2383,7 @@ local function CreateToggleRow(parent, feature)
     Corner(toggle, 20)
 
     local knob = New("Frame", {
-        Size = UDim2.fromOffset(14, 14),
+        Size = UDim2.fromOffset(12, 12),
         Position = UDim2.fromOffset(4, 4),
         BackgroundColor3 = COLORS.White,
         BorderSizePixel = 0,
@@ -2426,7 +2431,7 @@ end
 
 local function CreateValueControl(parent, titleText, initial, minValue, maxValue, step, onChanged)
     local holder = New("Frame", {
-        Size = UDim2.new(1, -8, 0, 48),
+        Size = UDim2.new(1, -8, 0, 42),
         BackgroundColor3 = COLORS.Background,
         BorderSizePixel = 0,
     }, parent)
@@ -2441,24 +2446,24 @@ local function CreateValueControl(parent, titleText, initial, minValue, maxValue
     valueLabel.TextSize = 9
 
     local minus = New("TextButton", {
-        Size = UDim2.fromOffset(34, 22),
-        Position = UDim2.new(1, -80, 0, 23),
+        Size = UDim2.fromOffset(32, 20),
+        Position = UDim2.new(1, -76, 0, 20),
         BackgroundColor3 = COLORS.Panel2,
         Text = "−",
         TextColor3 = COLORS.White,
         Font = Enum.Font.GothamBold,
-        TextSize = 16,
+        TextSize = 15,
     }, holder)
     Corner(minus, 5)
 
     local plus = New("TextButton", {
-        Size = UDim2.fromOffset(34, 22),
-        Position = UDim2.new(1, -40, 0, 23),
+        Size = UDim2.fromOffset(32, 20),
+        Position = UDim2.new(1, -38, 0, 20),
         BackgroundColor3 = COLORS.DarkRed,
         Text = "+",
         TextColor3 = COLORS.White,
         Font = Enum.Font.GothamBold,
-        TextSize = 16,
+        TextSize = 15,
     }, holder)
     Corner(plus, 5)
 
@@ -2503,8 +2508,8 @@ local function CreateMain()
     }, Main)
     Corner(Header, 9)
 
-    Label(Header, "COSMIC", UDim2.fromOffset(240, 29), UDim2.fromOffset(17, 2), Enum.Font.SciFi, COLORS.White).TextSize = 22
-    Label(Header, "DEMON EDITION  /  BLACK STAR", UDim2.fromOffset(260, 15), UDim2.fromOffset(19, 32), Enum.Font.GothamBold, COLORS.Bright).TextSize = 8
+    Label(Header, "8 BIT X", UDim2.fromOffset(240, 29), UDim2.fromOffset(17, 2), Enum.Font.Arcade, COLORS.White).TextSize = 18
+    Label(Header, "MURDER MYSTERY  /  COSMIC ARCADE", UDim2.fromOffset(300, 15), UDim2.fromOffset(19, 32), Enum.Font.GothamBold, COLORS.Bright).TextSize = 8
 
     local licenseLabel = Label(Header, "LICENSE ACTIVE", UDim2.fromOffset(155, 20), UDim2.new(1, -202, 0, 17), Enum.Font.Code, COLORS.Gray)
     licenseLabel.TextXAlignment = Enum.TextXAlignment.Right
@@ -2567,7 +2572,7 @@ local function CreateMain()
         PaddingRight = UDim.new(0, 6),
     }, sidebar)
     New("UIListLayout", {
-        Padding = UDim.new(0, 6),
+        Padding = UDim.new(0, 4),
         SortOrder = Enum.SortOrder.LayoutOrder,
     }, sidebar)
 
@@ -2595,7 +2600,7 @@ local function CreateMain()
             BackgroundColor3 = COLORS.Panel,
             BackgroundTransparency = 0.06,
             BorderSizePixel = 0,
-            ScrollBarThickness = 3,
+            ScrollBarThickness = 2,
             ScrollBarImageColor3 = COLORS.Red,
             CanvasSize = UDim2.new(0, 0, 0, 0),
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
@@ -2608,13 +2613,13 @@ local function CreateMain()
         Corner(page, 7)
         Stroke(page, COLORS.DarkRed, 0.7)
         New("UIPadding", {
-            PaddingTop = UDim.new(0, 7),
-            PaddingBottom = UDim.new(0, 8),
-            PaddingLeft = UDim.new(0, 7),
-            PaddingRight = UDim.new(0, 7),
+            PaddingTop = UDim.new(0, 5),
+            PaddingBottom = UDim.new(0, 5),
+            PaddingLeft = UDim.new(0, 5),
+            PaddingRight = UDim.new(0, 5),
         }, page)
         New("UIListLayout", {
-            Padding = UDim.new(0, 5),
+            Padding = UDim.new(0, 4),
             SortOrder = Enum.SortOrder.LayoutOrder,
         }, page)
         pages[name] = page
@@ -2658,7 +2663,7 @@ local function CreateMain()
     end)
     CreateToggleRow(movement, {Id = "noclip", Name = "INTANGIBILIDADE / NOCLIP", Description = "Desativa colisões localmente; não bloqueia dano do servidor", Level = 40})
     CreateToggleRow(movement, {Id = "godmode", Name = "GODMODE LOCAL", Description = "Teste visual; servidor pode sobrescrever", Level = 50})
-    CreateToggleRow(movement, {Id = "trail", Name = "TRILHA VERMELHA", Description = "Efeito cosmético no personagem", Level = 10})
+    CreateToggleRow(movement, {Id = "trail", Name = "TRILHA ROXA", Description = "Efeito cosmético no personagem", Level = 10})
     CreateActionButton(movement, "TELEPORTAR PARA SPAWN", function()
         if TeleportToSpawn() then Notify("TELEPORTADO PARA O SPAWN") else Notify("SPAWN NÃO ENCONTRADO") end
     end)
@@ -2780,12 +2785,12 @@ local function CreateMain()
 
     for _, name in ipairs(catalogNames) do
         local button = New("TextButton", {
-            Size = UDim2.new(1, -4, 0, 37),
+            Size = UDim2.new(1, -4, 0, 34),
             BackgroundColor3 = name == "AUXILIO" and COLORS.DarkRed or COLORS.Panel2,
             Text = icons[name] .. "  " .. name,
             TextColor3 = name == "AUXILIO" and COLORS.White or COLORS.Gray,
             Font = Enum.Font.GothamBold,
-            TextSize = 8,
+            TextSize = 7,
             AutoButtonColor = false,
         }, sidebar)
         Corner(button, 5)
@@ -2802,11 +2807,13 @@ end
 --============================================================
 
 local function CreateFloatingButton()
+    -- Separate ScreenGui child: not parented to Main, so it remains visible
+    -- when the menu is hidden. Compact 8 BIT X / MURDER MYSTERY arcade tag.
     local floating = New("TextButton", {
-        Name = "FloatingDemon",
-        Size = UDim2.fromOffset(70, 70),
-        Position = UDim2.new(1, -92, 0.72, 0),
-        BackgroundColor3 = COLORS.Background,
+        Name = "Floating8BitXMurderMystery",
+        Size = UDim2.fromOffset(198, 64),
+        Position = UDim2.new(1, -218, 1, -92),
+        BackgroundColor3 = COLORS.Panel,
         Text = "",
         AutoButtonColor = false,
         BorderSizePixel = 0,
@@ -2814,52 +2821,99 @@ local function CreateFloatingButton()
     }, Screen)
 
     State.Floating = floating
-    Corner(floating, 100)
-    Stroke(floating, COLORS.Bright, 2)
+    Corner(floating, 11)
+    local floatingStroke = Stroke(floating, COLORS.Bright, 1.8)
 
-    local inner = New("Frame", {
-        Size = UDim2.new(1, -9, 1, -9),
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5),
-        BackgroundColor3 = Color3.fromRGB(35, 6, 15),
+    local gradient = New("UIGradient", {
+        Color = ColorSequence.new({
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(35, 19, 55)),
+            ColorSequenceKeypoint.new(0.55, Color3.fromRGB(17, 11, 27)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(8, 7, 13)),
+        }),
+        Rotation = 12,
+    }, floating)
+
+    -- Logo tile.
+    local logoTile = New("Frame", {
+        Name = "ArcadeLogoTile",
+        Size = UDim2.fromOffset(52, 52),
+        Position = UDim2.fromOffset(6, 6),
+        BackgroundColor3 = Color3.fromRGB(37, 20, 58),
         BorderSizePixel = 0,
         ZIndex = 801,
     }, floating)
-    Corner(inner, 100)
-    Stroke(inner, COLORS.Red, 1)
+    Corner(logoTile, 8)
+    Stroke(logoTile, Color3.fromRGB(145, 91, 212), 1)
 
-    local emoji = New("TextLabel", {
+    local logo = New("TextLabel", {
+        Name = "ArcadeEmoji",
         Size = UDim2.fromScale(1, 1),
-        AnchorPoint = Vector2.new(0.5, 0.5),
-        Position = UDim2.fromScale(0.5, 0.5),
+        Position = UDim2.fromScale(0, 0),
         BackgroundTransparency = 1,
-        Text = "👺",
+        Text = "👾",
         TextColor3 = COLORS.White,
         Font = Enum.Font.GothamBlack,
-        TextSize = 38,
+        TextSize = 34,
         TextXAlignment = Enum.TextXAlignment.Center,
         TextYAlignment = Enum.TextYAlignment.Center,
         ZIndex = 802,
-    }, inner)
+    }, logoTile)
 
-    -- Drag is handled separately from clicking.
-    -- A normal click never rewrites Position, preventing the button
-    -- from jumping when the menu opens or closes.
+    -- Branding stays visible beside the icon.
+    local brand = New("TextLabel", {
+        Name = "ArcadeBrand",
+        Size = UDim2.fromOffset(128, 26),
+        Position = UDim2.fromOffset(66, 8),
+        BackgroundTransparency = 1,
+        Text = "8 BIT X",
+        TextColor3 = COLORS.White,
+        Font = Enum.Font.Arcade,
+        TextSize = 15,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ZIndex = 802,
+    }, floating)
+
+    local subtitle = New("TextLabel", {
+        Name = "ArcadeSubtitle",
+        Size = UDim2.fromOffset(128, 17),
+        Position = UDim2.fromOffset(67, 34),
+        BackgroundTransparency = 1,
+        Text = "MURDER MYSTERY",
+        TextColor3 = Color3.fromRGB(199, 157, 255),
+        Font = Enum.Font.GothamBold,
+        TextSize = 9,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
+        ZIndex = 802,
+    }, floating)
+
+    local sparkle = New("TextLabel", {
+        Size = UDim2.fromOffset(15, 15),
+        Position = UDim2.new(1, -19, 0, 3),
+        BackgroundTransparency = 1,
+        Text = "✦",
+        TextColor3 = COLORS.Bright,
+        Font = Enum.Font.GothamBold,
+        TextSize = 12,
+        ZIndex = 803,
+    }, floating)
+
+    -- Dragging and clicking are separated. A click does not change Position.
     local dragging = false
     local moved = false
-    local dragStart
-    local startAbsolutePosition
-    local activeInputType
+    local dragStart = nil
+    local startAbsolute = nil
+    local activeInputType = nil
     local DRAG_THRESHOLD = 7
 
     Connect(floating.InputBegan, function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
             or input.UserInputType == Enum.UserInputType.Touch then
-
             dragging = true
             moved = false
             dragStart = input.Position
-            startAbsolutePosition = floating.AbsolutePosition
+            startAbsolute = floating.AbsolutePosition
             activeInputType = input.UserInputType
         end
     end)
@@ -2869,33 +2923,27 @@ local function CreateFloatingButton()
             return
         end
 
-        local isPointerMove =
-            input.UserInputType == Enum.UserInputType.MouseMovement
+        local pointerMove = input.UserInputType == Enum.UserInputType.MouseMovement
             or input.UserInputType == Enum.UserInputType.Touch
-
-        if not isPointerMove then
+        if not pointerMove then
             return
         end
 
         local delta = input.Position - dragStart
-
         if not moved and delta.Magnitude < DRAG_THRESHOLD then
             return
         end
-
         moved = true
 
-        -- Use absolute starting coordinates and keep the button in view.
         local camera = workspace.CurrentCamera
         local viewport = camera and camera.ViewportSize
-
-        local targetX = startAbsolutePosition.X + delta.X
-        local targetY = startAbsolutePosition.Y + delta.Y
+        local targetX = startAbsolute.X + delta.X
+        local targetY = startAbsolute.Y + delta.Y
 
         if viewport then
-            local buttonSize = floating.AbsoluteSize
-            targetX = math.clamp(targetX, 0, math.max(0, viewport.X - buttonSize.X))
-            targetY = math.clamp(targetY, 0, math.max(0, viewport.Y - buttonSize.Y))
+            local size = floating.AbsoluteSize
+            targetX = math.clamp(targetX, 0, math.max(0, viewport.X - size.X))
+            targetY = math.clamp(targetY, 0, math.max(0, viewport.Y - size.Y))
         end
 
         floating.Position = UDim2.fromOffset(targetX, targetY)
@@ -2909,7 +2957,7 @@ local function CreateFloatingButton()
         dragging = false
 
         if not moved then
-            -- Click: toggle only. Do not touch the floating button's position.
+            -- Toggle menu only. Do not reposition on a normal click.
             State.MenuOpen = not State.MenuOpen
             if State.Main then
                 State.Main.Visible = State.MenuOpen
@@ -2918,17 +2966,27 @@ local function CreateFloatingButton()
 
         activeInputType = nil
         dragStart = nil
-        startAbsolutePosition = nil
+        startAbsolute = nil
         moved = false
     end)
 
     Connect(floating.MouseEnter, function()
-        Tween(floating, 0.12, {BackgroundColor3 = COLORS.DarkRed})
-        Tween(inner, 0.12, {BackgroundColor3 = Color3.fromRGB(55, 8, 22)})
+        Tween(floating, 0.13, {
+            BackgroundColor3 = Color3.fromRGB(37, 20, 58),
+        })
+        Tween(logoTile, 0.13, {
+            BackgroundColor3 = Color3.fromRGB(54, 29, 82),
+        })
+        Tween(floatingStroke, 0.13, {Transparency = 0})
     end)
+
     Connect(floating.MouseLeave, function()
-        Tween(floating, 0.12, {BackgroundColor3 = COLORS.Background})
-        Tween(inner, 0.12, {BackgroundColor3 = Color3.fromRGB(35, 6, 15)})
+        Tween(floating, 0.13, {
+            BackgroundColor3 = COLORS.Panel,
+        })
+        Tween(logoTile, 0.13, {
+            BackgroundColor3 = Color3.fromRGB(37, 20, 58),
+        })
     end)
 end
 
@@ -3079,7 +3137,7 @@ Connect(RunService.RenderStepped, function(deltaTime)
     -- Animated border.
     if State.MainStroke and State.Features.animatedBorder then
         local pulse = (math.sin(os.clock() * 1.4) + 1) / 2
-        State.MainStroke.Color = Color3.fromRGB(145 + pulse * 100, 10, 28 + pulse * 30)
+        State.MainStroke.Color = Color3.fromRGB(105 + pulse * 90, 45 + pulse * 35, 155 + pulse * 95)
     end
 end)
 
@@ -3201,11 +3259,11 @@ local function CreateLicenseScreen()
     Corner(card, 10)
     Stroke(card, COLORS.Bright, 1.4)
 
-    local title = Label(card, "COSMIC DEMON", UDim2.new(1, -30, 0, 42), UDim2.fromOffset(15, 12), Enum.Font.SciFi, COLORS.White)
+    local title = Label(card, "8 BIT X", UDim2.new(1, -30, 0, 42), UDim2.fromOffset(15, 12), Enum.Font.Arcade, COLORS.White)
     title.TextSize = 24
     title.TextXAlignment = Enum.TextXAlignment.Center
 
-    local subtitle = Label(card, "BLACK STAR LICENSE SYSTEM", UDim2.new(1, -30, 0, 20), UDim2.fromOffset(15, 53), Enum.Font.GothamBold, COLORS.Bright)
+    local subtitle = Label(card, "MURDER MYSTERY LICENSE SYSTEM", UDim2.new(1, -30, 0, 20), UDim2.fromOffset(15, 53), Enum.Font.GothamBold, COLORS.Bright)
     subtitle.TextSize = 9
     subtitle.TextXAlignment = Enum.TextXAlignment.Center
 
@@ -3295,7 +3353,7 @@ local function CreateLicenseScreen()
         if not State.IsAdmin then
             Notify("MODO VISUAL: FUNÇÕES ADMINISTRATIVAS BLOQUEADAS")
         else
-            Notify("COSMIC DEMON V1 BETA - AIM TOGGLE / ESP FIX")
+            Notify("8 BIT X MURDER MYSTERY — V1 BETA")
         end
 
         task.spawn(function()
@@ -3333,5 +3391,5 @@ end
 CreateLicenseScreen()
 
 --============================================================
--- END COSMIC DEMON V1 BETA - AUTO FARM + ROLE CHAT
+-- END 8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA
 --============================================================
