@@ -1,6 +1,6 @@
 --[[
 ============================================================
-              COSMIC DEMON V1 BETA - BLACK STAR
+              COSMIC DEMON V1 BETA - BLACK STAR (ROLE FIX)
                     SINGLE LOCALSCRIPT
 ============================================================
 Place: StarterPlayer > StarterPlayerScripts
@@ -15,8 +15,9 @@ Included:
 - Optional through-wall ESP for the experience creator/admin
 - AUXILIO: hold right mouse button to camera-follow a visible player
   (creator/admin only; sticky target; supports Shift Lock center)
-- Event-driven role alert when an equipped Knife/Gun is replicated;
-  role is remembered until round end or 120-second fallback
+- Event-driven role alert when a replicated Knife/Gun Tool appears in a
+  player's Character or Backpack; role clears when the Tool leaves both;
+  role cache resets every 142 seconds unless an actual round transition resets it earlier
 - Three-second role notification with avatar headshots
 - Local speed, fly, adjustable fly speed, event-driven noclip and spawn teleport
 - Local test godmode (server may override it)
@@ -33,8 +34,8 @@ LIMITATIONS:
 - One LocalScript cannot force server-authoritative movement,
   health, damage immunity, or collision rules. Server systems may correct client changes.
 - INTANGIBILIDADE / NOCLIP disables local character collisions; it is not server-side invulnerability.
-- Role scanning checks replicated player attributes, Team, Character tools, and Backpack tools.
-  It cannot reveal server-private role data that the experience does not replicate.
+- Role scanning checks replicated Tool names/attributes in Character and Backpack.
+  It cannot inspect private inventories or server-only role data that the client does not receive.
 - Local keys are demonstrative, stored only in client memory, and are not secure licenses.
   Their countdown runs locally while this client session is active; leaving resets the local demo state.
 - No tracer is implemented.
@@ -63,7 +64,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local CONFIG = {
     Name = "COSMIC DEMON",
-    Version = "V1 BETA BLACK STAR",
+    Version = "V1 BETA BLACK STAR - ROLE FIX",
 
     -- Accepts the supplied PlaceId or UniverseId.
     AllowedExperienceId = 142823291,
@@ -77,7 +78,7 @@ local CONFIG = {
     StarCount = 34,
 
     ESPUpdateRate = 1 / 30,
-    RoleScanRate = 0.35, -- event-driven on inventory changes; periodic fallback
+    RoleScanRate = 0.20, -- fast fallback scan; inventory events trigger immediate rechecks
     MovementUpdateRate = 1 / 30,
 
     DefaultSpeed = 24,
@@ -92,7 +93,7 @@ local CONFIG = {
     AimRadius = 190,
     AimSmoothness = 0.18,
 
-    RoleMemorySeconds = 120, -- fallback if the experience does not publish round state
+    RoleRoundSeconds = 142, -- 2 minutes 22 seconds if no round attributes are published
     RoleAlertSeconds = 3,
 
 }
@@ -259,6 +260,9 @@ local State = {
     LastRoundId = nil,
     LastRoundActive = nil,
     RoundTrackingAvailable = false,
+    FallbackRoundEndsAt = nil,
+    FallbackRoundNumber = 0,
+    RoleCheckTokens = {},
 
     Shutdown = nil,
 }
@@ -551,6 +555,7 @@ local function RemovePlayerESP(player)
     end
 
     State.RoleCache[player] = nil
+    State.RoleCheckTokens[player] = nil
 end
 
 local ESPRaycastParams = RaycastParams.new()
@@ -721,7 +726,7 @@ local function UpdatePlayerESP()
         end
         if State.Features.espRole then
             local roleData = State.RoleCache[player]
-            if roleData and roleData.Expires > os.clock() then
+            if roleData then
                 table.insert(lines, roleData.Role)
             end
         end
@@ -739,6 +744,11 @@ end
 --============================================================
 -- 10. ROUND / ROLE DETECTION AND THREE-SECOND ALERT
 --============================================================
+
+-- Roles are detected from a matching Tool that is currently inside the
+-- player's Character or Backpack. A player stops being marked as soon as
+-- the matching Tool is removed from both containers.
+-- Knife is the English name used by Murder Mystery-style games.
 
 local function NormalizeRole(value)
     if typeof(value) ~= "string" then
@@ -761,123 +771,125 @@ local function NormalizeRole(value)
     return nil
 end
 
+local ROLE_ATTRIBUTE_NAMES = {
+    "Role", "RoundRole", "PlayerRole", "TeamRole", "MurderRole",
+}
+
 local function RoleFromToolName(toolName)
     if typeof(toolName) ~= "string" then
         return nil
     end
 
     local name = string.lower(toolName)
+    local compact = string.gsub(name, "[%s_%-]", "")
 
-    -- Common MM-style tool names. This only reads objects replicated
-    -- to this client in the current experience.
-    if string.find(name, "knife", 1, true)
-        or string.find(name, "faca", 1, true)
-        or string.find(name, "murderer", 1, true) then
+    -- Murderer weapon: Knife (including common renamed variants).
+    if string.find(compact, "knife", 1, true)
+        or compact == "murderer" then
         return "ASSASSINO"
     end
 
-    if string.find(name, "sheriff", 1, true)
-        or string.find(name, "gun", 1, true)
-        or string.find(name, "pistol", 1, true)
-        or string.find(name, "revolver", 1, true)
-        or string.find(name, "arma", 1, true) then
+    -- Sheriff weapon: Gun / Revolver / Pistol.
+    if compact == "gun" or compact == "defaultgun"
+        or string.find(compact, "sheriffgun", 1, true)
+        or string.find(compact, "revolver", 1, true)
+        or string.find(compact, "pistol", 1, true) then
         return "SHERIFF"
     end
 
     return nil
 end
 
-local ROLE_ATTRIBUTE_NAMES = {
-    "Role", "RoundRole", "PlayerRole", "TeamRole", "MurderRole",
-}
-
-local function GetRoleFromAttributes(instance)
-    if not instance then
+local function GetToolRole(tool)
+    if not tool or not tool:IsA("Tool") then
         return nil
     end
 
+    local role = RoleFromToolName(tool.Name)
+    if role then
+        return role
+    end
+
+    -- If your own game labels the Tool using a replicated Role attribute,
+    -- accept that attribute only while the actual Tool still exists.
     for _, attributeName in ipairs(ROLE_ATTRIBUTE_NAMES) do
-        local role = NormalizeRole(instance:GetAttribute(attributeName))
+        role = NormalizeRole(tool:GetAttribute(attributeName))
         if role then
             return role
         end
     end
 
-    -- Some experiences replicate role as StringValue instead of an attribute.
-    for _, valueName in ipairs(ROLE_ATTRIBUTE_NAMES) do
-        local valueObject = instance:FindFirstChild(valueName)
-        if valueObject and valueObject:IsA("StringValue") then
-            local role = NormalizeRole(valueObject.Value)
-            if role then
-                return role
+    return nil
+end
+
+local function FindRoleTool(player)
+    if not player then
+        return nil, nil
+    end
+
+    local character = player.Character
+    local backpack = player:FindFirstChildOfClass("Backpack")
+        or player:FindFirstChild("Backpack")
+
+    -- Search both containers: equipping/unequipping does not remove the role.
+    -- Dropping/destroying the weapon removes it from both and clears the role.
+    local containers = { character, backpack }
+
+    for _, container in ipairs(containers) do
+        if container then
+            for _, child in ipairs(container:GetChildren()) do
+                if child:IsA("Tool") then
+                    local role = GetToolRole(child)
+                    if role then
+                        return role, child
+                    end
+                end
             end
         end
     end
 
-    return nil
+    return nil, nil
 end
 
-local function GetReplicatedRole(player)
-    local role = GetRoleFromAttributes(player)
-    if role then return role end
-
-    local character = player.Character
-    role = GetRoleFromAttributes(character)
-    if role then return role end
-
-    local backpack = player:FindFirstChildOfClass("Backpack")
-        or player:FindFirstChild("Backpack")
-    role = GetRoleFromAttributes(backpack)
-    if role then return role end
-
-    -- Team names are another common, explicitly replicated role source.
-    if player.Team then
-        role = NormalizeRole(player.Team.Name)
-        if role then return role end
+local function ResetRoleSlot(role, expectedUserId)
+    local slot = State.RoleAlertSlots[role]
+    if not slot then
+        return
     end
 
-    return nil
+    local current = State.RoleAlertData[role]
+    if expectedUserId and current and current.UserId ~= expectedUserId then
+        return
+    end
+
+    State.RoleAlertData[role] = nil
+    slot.Name.Text = "AGUARDANDO..."
+    slot.Avatar.Image = ""
 end
 
-local function FindRoleInContainer(container)
-    if not container then
-        return nil
+local function HideRoleAlertWhenEmpty()
+    if next(State.RoleAlertData) ~= nil then
+        return
     end
 
-    local role = GetRoleFromAttributes(container)
-    if role then return role end
+    State.RoleAlertToken += 1
+    local frame = State.RoleAlertFrame
 
-    for _, child in ipairs(container:GetChildren()) do
-        if child:IsA("Tool") then
-            role = GetRoleFromAttributes(child) or RoleFromToolName(child.Name)
-            if role then
-                return role
-            end
-        end
+    if frame and frame.Parent then
+        frame.Visible = false
+        frame.BackgroundTransparency = 0.03
     end
-
-    return nil
 end
 
-local function FindEquippedRole(player)
-    local role = GetReplicatedRole(player)
-    if role then
-        return role
+local function ClearPlayerRole(player)
+    local cached = State.RoleCache[player]
+    if not cached then
+        return
     end
 
-    -- A role tool can remain in Backpack until the player equips it.
-    -- Checking both Character and Backpack catches the role as soon as
-    -- the server replicates the round inventory to this client.
-    local character = player.Character
-    role = FindRoleInContainer(character)
-    if role then return role end
-
-    local backpack = player:FindFirstChildOfClass("Backpack")
-        or player:FindFirstChild("Backpack")
-    role = FindRoleInContainer(backpack)
-    if role then return role end
-
-    return nil
+    State.RoleCache[player] = nil
+    ResetRoleSlot(cached.Role, player.UserId)
+    HideRoleAlertWhenEmpty()
 end
 
 local function ShowRoleAlert(player, role)
@@ -903,8 +915,8 @@ local function ShowRoleAlert(player, role)
 
     State.RoleAlertToken += 1
     local token = State.RoleAlertToken
-
     local frame = State.RoleAlertFrame
+
     frame.Visible = true
     frame.BackgroundTransparency = 1
 
@@ -912,18 +924,20 @@ local function ShowRoleAlert(player, role)
         State.RoleAlertStroke.Color = COLORS.Bright
     end
 
-    Tween(frame, 0.16, {BackgroundTransparency = 0.03})
+    Tween(frame, 0.16, { BackgroundTransparency = 0.03 })
 
-    -- The same three-second popup contains both role cards. If the second
-    -- role is found shortly after the first, it updates the other card and
-    -- restarts the single popup timer instead of replacing the first card.
     task.delay(CONFIG.RoleAlertSeconds, function()
-        if State.RoleAlertToken ~= token then return end
-        if frame.Parent then
-            Tween(frame, 0.16, {BackgroundTransparency = 1})
+        if State.RoleAlertToken ~= token then
+            return
+        end
+
+        if frame.Parent and next(State.RoleAlertData) ~= nil then
+            Tween(frame, 0.16, { BackgroundTransparency = 1 })
             task.wait(0.18)
+
             if State.RoleAlertToken == token and frame.Parent then
                 frame.Visible = false
+                frame.BackgroundTransparency = 0.03
             end
         end
     end)
@@ -937,11 +951,16 @@ local function ClearRoleCache()
 
     if State.RoleAlertFrame and State.RoleAlertFrame.Parent then
         State.RoleAlertFrame.Visible = false
+        State.RoleAlertFrame.BackgroundTransparency = 0.03
     end
 
     for _, slot in pairs(State.RoleAlertSlots) do
-        if slot.Name then slot.Name.Text = "AGUARDANDO..." end
-        if slot.Avatar then slot.Avatar.Image = "" end
+        if slot.Name then
+            slot.Name.Text = "AGUARDANDO..."
+        end
+        if slot.Avatar then
+            slot.Avatar.Image = ""
+        end
     end
 end
 
@@ -954,7 +973,10 @@ local function ReadRoundAttribute(attributeName)
 end
 
 local function InterpretRoundActive()
-    local boolNames = {"RoundActive", "InRound", "MatchActive", "IsRoundActive"}
+    local boolNames = {
+        "RoundActive", "InRound", "MatchActive", "IsRoundActive",
+    }
+
     for _, name in ipairs(boolNames) do
         local value = ReadRoundAttribute(name)
         if typeof(value) == "boolean" then
@@ -962,17 +984,21 @@ local function InterpretRoundActive()
         end
     end
 
-    local stateNames = {"RoundState", "MatchState", "GameState"}
+    local stateNames = { "RoundState", "MatchState", "GameState" }
+
     for _, name in ipairs(stateNames) do
         local value = ReadRoundAttribute(name)
+
         if typeof(value) == "string" then
             local normalized = string.lower(value)
+
             if normalized == "active" or normalized == "playing"
                 or normalized == "started" or normalized == "inround"
                 or normalized == "in round" or normalized == "live"
                 or normalized == "round" then
                 return true, true
             end
+
             if normalized == "lobby" or normalized == "intermission"
                 or normalized == "waiting" or normalized == "ended"
                 or normalized == "end" or normalized == "betweenrounds" then
@@ -985,6 +1011,8 @@ local function InterpretRoundActive()
 end
 
 local function CheckRoundState()
+    local now = os.clock()
+
     local roundId = ReadRoundAttribute("RoundId")
         or ReadRoundAttribute("RoundID")
         or ReadRoundAttribute("MatchId")
@@ -992,23 +1020,48 @@ local function CheckRoundState()
     local roundActive, trackingAvailable = InterpretRoundActive()
     State.RoundTrackingAvailable = trackingAvailable or roundId ~= nil
 
-    if State.LastRoundId ~= nil and roundId ~= nil
-        and roundId ~= State.LastRoundId then
+    local realRoundChanged = false
+
+    -- Prefer real round signals when the experience publishes them.
+    if State.RoundTrackingAvailable then
+        if State.LastRoundId ~= nil and roundId ~= nil
+            and roundId ~= State.LastRoundId then
+            realRoundChanged = true
+        end
+
+        if State.LastRoundActive ~= nil and roundActive ~= nil
+            and State.LastRoundActive ~= roundActive then
+            realRoundChanged = true
+        end
+
+        if roundId ~= nil then
+            State.LastRoundId = roundId
+        end
+
+        if roundActive ~= nil then
+            State.LastRoundActive = roundActive
+        end
+    end
+
+    -- Also enforce a 142-second local round window. This guarantees the
+    -- requested reset even if the game exposes a RoundId but forgets to
+    -- update it. A real round transition restarts the 142-second window.
+    if realRoundChanged then
         ClearRoleCache()
-    end
-
-    if State.LastRoundActive == true and roundActive == false then
+        State.FallbackRoundEndsAt = now + CONFIG.RoleRoundSeconds
+    elseif not State.FallbackRoundEndsAt then
+        State.FallbackRoundEndsAt = now + CONFIG.RoleRoundSeconds
+    elseif now >= State.FallbackRoundEndsAt then
         ClearRoleCache()
+        State.FallbackRoundNumber += 1
+        State.FallbackRoundEndsAt = now + CONFIG.RoleRoundSeconds
     end
 
-    if roundId ~= nil then
-        State.LastRoundId = roundId
-    end
-    if roundActive ~= nil then
-        State.LastRoundActive = roundActive
+    if State.RoundTrackingAvailable then
+        return roundActive
     end
 
-    return roundActive
+    return true
 end
 
 local function CheckPlayerRole(player)
@@ -1016,42 +1069,66 @@ local function CheckPlayerRole(player)
         return
     end
 
-    if not State.RoleAlertFrame then
-        return
-    end
-
     local roundActive = CheckRoundState()
     if roundActive == false then
+        ClearPlayerRole(player)
         return
     end
 
-    local now = os.clock()
+    local role, tool = FindRoleTool(player)
     local cached = State.RoleCache[player]
 
-    if cached and cached.Expires and cached.Expires <= now then
-        State.RoleCache[player] = nil
-        cached = nil
+    -- No Knife/Gun in Character OR Backpack means the player no longer
+    -- holds that role. This also clears the ESP role label and alert card.
+    if not role or not tool then
+        if cached then
+            ClearPlayerRole(player)
+        end
+        return
     end
 
-    local role = FindEquippedRole(player)
-    if role and (not cached or cached.Role ~= role) then
-        local expires = State.RoundTrackingAvailable
-            and roundActive == true
-            and math.huge
-            or (now + CONFIG.RoleMemorySeconds)
-
-        State.RoleCache[player] = {
-            Role = role,
-            Expires = expires,
-            RoundId = State.LastRoundId,
-        }
-
-        ShowRoleAlert(player, role)
+    -- Same role and same Tool instance: do not repeat the notification.
+    if cached and cached.Role == role and cached.Tool == tool then
+        return
     end
+
+    State.RoleCache[player] = {
+        Role = role,
+        Tool = tool,
+        RoundId = State.LastRoundId,
+        DetectedAt = os.clock(),
+    }
+
+    ShowRoleAlert(player, role)
+end
+
+local function ScheduleRoleCheck(player)
+    if not player then
+        return
+    end
+
+    local token = (State.RoleCheckTokens[player] or 0) + 1
+    State.RoleCheckTokens[player] = token
+
+    -- Small debounce lets a Tool move from Character to Backpack before
+    -- checking whether it was truly dropped/removed from the inventory.
+    task.delay(0.10, function()
+        if not State.Running or player.Parent ~= Players then
+            return
+        end
+
+        if State.RoleCheckTokens[player] ~= token then
+            return
+        end
+
+        CheckPlayerRole(player)
+    end)
 end
 
 local function ScanRoles()
-    if not State.IsAdmin then return end
+    if not State.IsAdmin then
+        return
+    end
 
     local roundActive = CheckRoundState()
     if roundActive == false then
@@ -1488,21 +1565,37 @@ if LocalPlayer.Character then
 end
 
 local function RegisterPlayer(player)
-    if player == LocalPlayer then return end
+    if player == LocalPlayer then
+        return
+    end
+
     CreatePlayerESP(player)
 
+    local watchedContainers = {}
+
     local function WatchRoleContainer(container)
-        if not container then return end
+        if not container or watchedContainers[container] then
+            return
+        end
+
+        watchedContainers[container] = true
 
         ConnectPlayer(player, container.ChildAdded, function(child)
             if child:IsA("Tool") then
-                task.defer(CheckPlayerRole, player)
+                ScheduleRoleCheck(player)
             end
         end)
 
+        ConnectPlayer(player, container.ChildRemoved, function(child)
+            if child:IsA("Tool") then
+                ScheduleRoleCheck(player)
+            end
+        end)
+
+        -- Initial scan of tools already present in this container.
         for _, child in ipairs(container:GetChildren()) do
             if child:IsA("Tool") then
-                task.defer(CheckPlayerRole, player)
+                ScheduleRoleCheck(player)
                 break
             end
         end
@@ -1516,25 +1609,31 @@ local function RegisterPlayer(player)
         end
 
         WatchRoleContainer(character)
-        task.defer(CheckPlayerRole, player)
+        ScheduleRoleCheck(player)
     end
 
     local function WatchBackpack(backpack)
         WatchRoleContainer(backpack)
-        task.defer(CheckPlayerRole, player)
+        ScheduleRoleCheck(player)
     end
 
     ConnectPlayer(player, player.CharacterAdded, WatchCharacter)
 
-    -- Backpack may be created after the player joins or after a respawn.
     ConnectPlayer(player, player.ChildAdded, function(child)
         if child:IsA("Backpack") or child.Name == "Backpack" then
             WatchBackpack(child)
         end
     end)
 
+    ConnectPlayer(player, player.ChildRemoved, function(child)
+        if child:IsA("Backpack") or child.Name == "Backpack" then
+            ScheduleRoleCheck(player)
+        end
+    end)
+
     local backpack = player:FindFirstChildOfClass("Backpack")
         or player:FindFirstChild("Backpack")
+
     if backpack then
         WatchBackpack(backpack)
     end
@@ -1544,15 +1643,22 @@ local function RegisterPlayer(player)
     end
 
     for _, attributeName in ipairs(ROLE_ATTRIBUTE_NAMES) do
-        ConnectPlayer(player, player:GetAttributeChangedSignal(attributeName), function()
-            task.defer(CheckPlayerRole, player)
-        end)
+        ConnectPlayer(
+            player,
+            player:GetAttributeChangedSignal(attributeName),
+            function()
+                ScheduleRoleCheck(player)
+            end
+        )
     end
 
-    -- Role changes replicated through Team also trigger immediate detection.
-    ConnectPlayer(player, player:GetPropertyChangedSignal("Team"), function()
-        task.defer(CheckPlayerRole, player)
-    end)
+    ConnectPlayer(
+        player,
+        player:GetPropertyChangedSignal("Team"),
+        function()
+            ScheduleRoleCheck(player)
+        end
+    )
 end
 
 for _, player in ipairs(Players:GetPlayers()) do
@@ -1560,7 +1666,11 @@ for _, player in ipairs(Players:GetPlayers()) do
 end
 
 Connect(Players.PlayerAdded, RegisterPlayer)
-Connect(Players.PlayerRemoving, RemovePlayerESP)
+Connect(Players.PlayerRemoving, function(player)
+    -- Remove the role card immediately when its owner leaves.
+    ClearPlayerRole(player)
+    RemovePlayerESP(player)
+end)
 
 --============================================================
 -- 15. NOTIFICATIONS
@@ -2305,58 +2415,83 @@ local function CreateFloatingButton()
         ZIndex = 802,
     }, inner)
 
+    -- Drag is handled separately from clicking.
+    -- A normal click never rewrites Position, preventing the button
+    -- from jumping when the menu opens or closes.
     local dragging = false
     local moved = false
     local dragStart
-    local startPosition
+    local startAbsolutePosition
     local activeInputType
+    local DRAG_THRESHOLD = 7
 
     Connect(floating.InputBegan, function(input)
-        if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+            or input.UserInputType == Enum.UserInputType.Touch then
+
             dragging = true
             moved = false
             dragStart = input.Position
-            startPosition = floating.Position
+            startAbsolutePosition = floating.AbsolutePosition
             activeInputType = input.UserInputType
         end
     end)
 
     Connect(UserInputService.InputChanged, function(input)
-        if not dragging then return end
-        if input.UserInputType ~= Enum.UserInputType.MouseMovement and input.UserInputType ~= Enum.UserInputType.Touch then return end
+        if not dragging then
+            return
+        end
+
+        local isPointerMove =
+            input.UserInputType == Enum.UserInputType.MouseMovement
+            or input.UserInputType == Enum.UserInputType.Touch
+
+        if not isPointerMove then
+            return
+        end
 
         local delta = input.Position - dragStart
-        if delta.Magnitude > 5 then moved = true end
 
-        floating.Position = UDim2.new(
-            startPosition.X.Scale,
-            startPosition.X.Offset + delta.X,
-            startPosition.Y.Scale,
-            startPosition.Y.Offset + delta.Y
-        )
+        if not moved and delta.Magnitude < DRAG_THRESHOLD then
+            return
+        end
+
+        moved = true
+
+        -- Use absolute starting coordinates and keep the button in view.
+        local camera = workspace.CurrentCamera
+        local viewport = camera and camera.ViewportSize
+
+        local targetX = startAbsolutePosition.X + delta.X
+        local targetY = startAbsolutePosition.Y + delta.Y
+
+        if viewport then
+            local buttonSize = floating.AbsoluteSize
+            targetX = math.clamp(targetX, 0, math.max(0, viewport.X - buttonSize.X))
+            targetY = math.clamp(targetY, 0, math.max(0, viewport.Y - buttonSize.Y))
+        end
+
+        floating.Position = UDim2.fromOffset(targetX, targetY)
     end)
 
     Connect(UserInputService.InputEnded, function(input)
-        if not dragging or input.UserInputType ~= activeInputType then return end
-        dragging = false
-
-        local camera = workspace.CurrentCamera
-        if camera then
-            local viewport = camera.ViewportSize
-            local pos = floating.AbsolutePosition
-            local size = floating.AbsoluteSize
-            floating.Position = UDim2.fromOffset(
-                math.clamp(pos.X, 0, math.max(0, viewport.X - size.X)),
-                math.clamp(pos.Y, 0, math.max(0, viewport.Y - size.Y))
-            )
+        if not dragging or input.UserInputType ~= activeInputType then
+            return
         end
 
+        dragging = false
+
         if not moved then
+            -- Click: toggle only. Do not touch the floating button's position.
             State.MenuOpen = not State.MenuOpen
-            if State.Main then State.Main.Visible = State.MenuOpen end
+            if State.Main then
+                State.Main.Visible = State.MenuOpen
+            end
         end
 
         activeInputType = nil
+        dragStart = nil
+        startAbsolutePosition = nil
         moved = false
     end)
 
