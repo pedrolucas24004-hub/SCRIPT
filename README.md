@@ -1,6 +1,6 @@
 --[[
 ============================================================
-              8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA
+              8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA PURPLE FRAKTUR
                     SINGLE LOCALSCRIPT
 ============================================================
 Place: StarterPlayer > StarterPlayerScripts
@@ -8,7 +8,7 @@ Place: StarterPlayer > StarterPlayerScripts
 DESIGNED FOR YOUR OWN ROBLOX EXPERIENCE.
 
 Included:
-- Black/red compact UI, left sidebar and internal scrolling
+- Pure black/purple/white compact UI, Fraktur-style typography, left sidebar and internal scrolling
 - Independent draggable floating 👺 button
 - Permanent lightweight star background
 - Player ESP: 2D box, name, distance, health, role label, all white, optional Killer-only filter
@@ -74,10 +74,8 @@ local CONFIG = {
     -- Accepts the supplied PlaceId or UniverseId.
     AllowedExperienceId = 142823291,
 
-    Width = 575, -- compact default
-    Height = 395, -- compact default
-    CompactWidth = 525,
-    CompactHeight = 355,
+    Width = 525, -- fixed compact layout; no expand/compact toggle
+    Height = 355,
 
     MenuKey = Enum.KeyCode.RightControl,
     StarCount = 30,
@@ -138,20 +136,19 @@ if not EXPERIENCE_AUTHORIZED then
 end
 
 local COLORS = {
-    Background = Color3.fromRGB(5, 4, 10),
-    Panel = Color3.fromRGB(13, 10, 20),
-    Panel2 = Color3.fromRGB(24, 17, 36),
-    Panel3 = Color3.fromRGB(37, 24, 55),
-    Red = Color3.fromRGB(132, 67, 205), -- legacy key; now purple
-    Bright = Color3.fromRGB(194, 139, 255),
-    DarkRed = Color3.fromRGB(52, 25, 78), -- legacy key; now deep purple
-    White = Color3.fromRGB(250, 247, 255),
-    Gray = Color3.fromRGB(157, 145, 174),
-    DarkGray = Color3.fromRGB(68, 56, 84),
-    Green = Color3.fromRGB(65, 205, 135),
-    Gold = Color3.fromRGB(235, 184, 83),
-    SheriffBlue = Color3.fromRGB(45, 145, 255),
-    InnocentBlack = Color3.fromRGB(0, 0, 0),
+    Background = Color3.fromRGB(0, 0, 0),
+    Panel = Color3.fromRGB(5, 3, 9),
+    Panel2 = Color3.fromRGB(15, 8, 25),
+    Panel3 = Color3.fromRGB(29, 15, 47),
+
+    Purple = Color3.fromRGB(139, 75, 210),
+    Bright = Color3.fromRGB(201, 151, 255),
+    DeepPurple = Color3.fromRGB(48, 23, 76),
+
+    White = Color3.fromRGB(255, 252, 255),
+    Gray = Color3.fromRGB(169, 145, 193),
+    DarkGray = Color3.fromRGB(43, 29, 59),
+
 }
 
 --============================================================
@@ -199,6 +196,18 @@ local State = {
         autoAnnounceRoles = true,
         autoFarm = false,
 
+        -- Ten local-only utility widgets/options.
+        fpsCounter = false,
+        pingCounter = false,
+        clockWidget = false,
+        sessionTimer = false,
+        positionHUD = false,
+        speedHUD = false,
+        healthHUD = false,
+        playerCountHUD = false,
+        cameraHUD = false,
+        lowEffects = false,
+
         speed = false,
         fly = false,
         noclip = false,
@@ -206,17 +215,18 @@ local State = {
         trail = false,
 
         roleAlert = true,
-        practiceMode = false,
         notifications = true,
         transitions = true,
         animatedBorder = true,
-        compact = false,
     },
 
     SpeedValue = CONFIG.DefaultSpeed,
     FlySpeed = CONFIG.DefaultFlySpeed,
     FOVCircleSize = CONFIG.DefaultFOVCircle,
     Combo = 0,
+    SessionStarted = os.clock(),
+    UtilityHUD = nil,
+    UtilityHUDText = nil,
 
     Character = nil,
     Humanoid = nil,
@@ -362,11 +372,35 @@ local function ConnectPlayer(player, signal, callback)
     return connection
 end
 
+local FRAKTUR_BOLD_FACE
+pcall(function()
+    FRAKTUR_BOLD_FACE = Font.new(
+        "rbxasset://fonts/families/GrenzeGotisch.json",
+        Enum.FontWeight.Bold,
+        Enum.FontStyle.Normal
+    )
+end)
+
 local function New(className, properties, parent)
     local object = Instance.new(className)
     for property, value in pairs(properties or {}) do
         object[property] = value
     end
+
+    -- Apply the built-in Grenze Gotisch blackletter family to UI text.
+    -- It is the closest Roblox built-in style to the requested Fraktur Bold.
+    if object:IsA("TextLabel") or object:IsA("TextButton") or object:IsA("TextBox") then
+        if object.Name ~= "ArcadeEmoji" then
+            pcall(function()
+                if FRAKTUR_BOLD_FACE then
+                    object.FontFace = FRAKTUR_BOLD_FACE
+                else
+                    object.Font = Enum.Font.GrenzeGotisch
+                end
+            end)
+        end
+    end
+
     object.Parent = parent
     return object
 end
@@ -728,9 +762,9 @@ local function HidePlayerESPData(data)
     end
 end
 
--- Todas as marcações ESP usam branco para manter a leitura uniforme.
+-- All ESP elements use the same purple accent; text has no dark backing plate.
 local function GetRoleESPColor(_player, _role)
-    return COLORS.White
+    return COLORS.Bright
 end
 
 local function UpdatePlayerESP()
@@ -851,9 +885,8 @@ local function UpdatePlayerESP()
                 )
                 data.Info.Visible = true
 
-                data.Info.TextColor3 = COLORS.White
-                data.Info.BackgroundColor3 = COLORS.Panel
-                data.Info.BackgroundTransparency = 0.18
+                data.Info.TextColor3 = COLORS.Bright
+                data.Info.BackgroundTransparency = 1
             else
                 data.Info.Visible = false
                 data.Info.Text = ""
@@ -1049,7 +1082,7 @@ local function ShowRoleAlert(player, role)
 
     if State.RoleAlertStroke then
         if role == "SHERIFF" then
-            State.RoleAlertStroke.Color = COLORS.SheriffBlue
+            State.RoleAlertStroke.Color = COLORS.Bright
         elseif role == "ASSASSINO" then
             State.RoleAlertStroke.Color = GetRoleESPColor(player, role)
         else
@@ -1509,7 +1542,7 @@ local function ApplyTrail(enabled)
         Attachment0 = a0,
         Attachment1 = a1,
         Lifetime = 0.35,
-        Color = ColorSequence.new(COLORS.Bright, COLORS.DarkRed),
+        Color = ColorSequence.new(COLORS.Bright, COLORS.DeepPurple),
         LightEmission = 0.55,
         FaceCamera = true,
     }, State.Root)
@@ -1866,7 +1899,7 @@ local function Notify(message)
         ZIndex = 501,
     }, NotificationHolder)
     Corner(item, 6)
-    Stroke(item, COLORS.Red, 1)
+    Stroke(item, COLORS.Purple, 1)
 
     New("Frame", {
         Size = UDim2.new(0, 3, 1, -8),
@@ -2231,10 +2264,129 @@ State.RoleAlertSlots.ASSASSINO = CreateRoleSlot(
 State.RoleAlertSlots.SHERIFF = CreateRoleSlot(
     "SHERIFF",
     229,
-    COLORS.SheriffBlue
+    COLORS.Bright
 )
 
 State.RoleAlertFrame = RoleAlertFrame
+
+--============================================================
+-- 16A. LOCAL UTILITY HUD (TEN CLIENT-SIDE OPTIONS)
+--============================================================
+
+local UtilityHUD = New("Frame", {
+    Name = "EightBitLocalUtilityHUD",
+    Size = UDim2.fromOffset(210, 142),
+    Position = UDim2.new(0, 12, 1, -154),
+    BackgroundColor3 = COLORS.Background,
+    BackgroundTransparency = 0.10,
+    BorderSizePixel = 0,
+    Visible = false,
+    ZIndex = 700,
+}, Screen)
+Corner(UtilityHUD, 7)
+Stroke(UtilityHUD, COLORS.Bright, 1)
+
+local UtilityTitle = Label(
+    UtilityHUD,
+    "LOCAL STATUS",
+    UDim2.new(1, -16, 0, 21),
+    UDim2.fromOffset(8, 4),
+    Enum.Font.GrenzeGotisch,
+    COLORS.Bright
+)
+UtilityTitle.TextSize = 12
+UtilityTitle.ZIndex = 701
+
+local UtilityHUDText = Label(
+    UtilityHUD,
+    "",
+    UDim2.new(1, -16, 1, -30),
+    UDim2.fromOffset(8, 27),
+    Enum.Font.GrenzeGotisch,
+    COLORS.White
+)
+UtilityHUDText.TextSize = 10
+UtilityHUDText.TextYAlignment = Enum.TextYAlignment.Top
+UtilityHUDText.ZIndex = 701
+
+State.UtilityHUD = UtilityHUD
+State.UtilityHUDText = UtilityHUDText
+
+local function FormatDuration(seconds)
+    seconds = math.max(0, math.floor(seconds))
+    local hours = math.floor(seconds / 3600)
+    local minutes = math.floor((seconds % 3600) / 60)
+    local secs = seconds % 60
+    if hours > 0 then
+        return string.format("%02d:%02d:%02d", hours, minutes, secs)
+    end
+    return string.format("%02d:%02d", minutes, secs)
+end
+
+local function UpdateUtilityHUD(fpsValue)
+    local features = State.Features
+    local lines = {}
+
+    if features.fpsCounter then
+        table.insert(lines, string.format("FPS: %d", fpsValue or 0))
+    end
+
+    if features.pingCounter then
+        local pingText = "N/A"
+        local ok, ping = pcall(function()
+            return LocalPlayer:GetNetworkPing()
+        end)
+        if ok and type(ping) == "number" then
+            pingText = tostring(math.floor(ping * 1000 + 0.5)) .. " ms"
+        end
+        table.insert(lines, "PING: " .. pingText)
+    end
+
+    if features.clockWidget then
+        table.insert(lines, "HORA: " .. os.date("%H:%M:%S"))
+    end
+
+    if features.sessionTimer then
+        table.insert(lines, "SESSÃO: " .. FormatDuration(os.clock() - State.SessionStarted))
+    end
+
+    local character = LocalPlayer.Character
+    local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+    local root = character and character:FindFirstChild("HumanoidRootPart")
+
+    if features.positionHUD then
+        if root then
+            local p = root.Position
+            table.insert(lines, string.format("POS: %.0f / %.0f / %.0f", p.X, p.Y, p.Z))
+        else
+            table.insert(lines, "POS: --")
+        end
+    end
+
+    if features.speedHUD then
+        table.insert(lines, "SPEED: " .. (humanoid and tostring(math.floor(humanoid.WalkSpeed + 0.5)) or "--"))
+    end
+
+    if features.healthHUD then
+        if humanoid then
+            table.insert(lines, string.format("HP: %d / %d", math.floor(humanoid.Health), math.floor(humanoid.MaxHealth)))
+        else
+            table.insert(lines, "HP: --")
+        end
+    end
+
+    if features.playerCountHUD then
+        table.insert(lines, "PLAYERS: " .. tostring(#Players:GetPlayers()))
+    end
+
+    if features.cameraHUD then
+        local camera = workspace.CurrentCamera
+        table.insert(lines, "CAMERA FOV: " .. (camera and tostring(math.floor(camera.FieldOfView + 0.5)) or "--"))
+    end
+
+    UtilityHUD.Visible = #lines > 0
+    UtilityHUDText.Text = table.concat(lines, "\n")
+end
 
 --============================================================
 -- 17. UI / FEATURE STATE
@@ -2280,10 +2432,6 @@ local function SetFeature(id, enabled)
             if not ApplyGodmode(enabled) then return false end
         elseif id == "trail" then
             if not ApplyTrail(enabled) then return false end
-        elseif id == "compact" then
-            local width = enabled and CONFIG.CompactWidth or CONFIG.Width
-            local height = enabled and CONFIG.CompactHeight or CONFIG.Height
-            Tween(State.Main, 0.2, {Size = UDim2.fromOffset(width, height)})
         elseif id == "roleAlert" then
             if not enabled then
                 RoleAlertFrame.Visible = false
@@ -2342,10 +2490,10 @@ local function CreateActionButton(parent, text, callback)
         AutoButtonColor = false,
     }, parent)
     Corner(button, 6)
-    Stroke(button, COLORS.DarkRed, 0.7)
+    Stroke(button, COLORS.Bright, 0.7)
 
     Connect(button.MouseEnter, function()
-        Tween(button, 0.12, {BackgroundColor3 = COLORS.DarkRed})
+        Tween(button, 0.12, {BackgroundColor3 = COLORS.DeepPurple})
     end)
     Connect(button.MouseLeave, function()
         Tween(button, 0.12, {BackgroundColor3 = COLORS.Panel2})
@@ -2402,7 +2550,7 @@ local function CreateToggleRow(parent, feature)
 
         toggle.Text = ""
         knob.Visible = true
-        Tween(toggle, 0.12, {BackgroundColor3 = active and COLORS.Red or COLORS.Panel2})
+        Tween(toggle, 0.12, {BackgroundColor3 = active and COLORS.DeepPurple or COLORS.Panel2})
         Tween(knob, 0.12, {Position = active and UDim2.fromOffset(26, 4) or UDim2.fromOffset(4, 4)})
         title.TextColor3 = active and COLORS.White or COLORS.Gray
         rowStroke.Color = active and COLORS.Bright or COLORS.DarkGray
@@ -2459,7 +2607,7 @@ local function CreateValueControl(parent, titleText, initial, minValue, maxValue
     local plus = New("TextButton", {
         Size = UDim2.fromOffset(32, 20),
         Position = UDim2.new(1, -38, 0, 20),
-        BackgroundColor3 = COLORS.DarkRed,
+        BackgroundColor3 = COLORS.DeepPurple,
         Text = "+",
         TextColor3 = COLORS.White,
         Font = Enum.Font.GothamBold,
@@ -2497,7 +2645,7 @@ local function CreateMain()
 
     State.Main = Main
     Corner(Main, 10)
-    State.MainStroke = Stroke(Main, COLORS.Red, 1.5)
+    State.MainStroke = Stroke(Main, COLORS.Purple, 1.5)
     State.MainScale = New("UIScale", {Scale = 1}, Main)
 
     local Header = New("Frame", {
@@ -2519,7 +2667,7 @@ local function CreateMain()
     local close = New("TextButton", {
         Size = UDim2.fromOffset(30, 30),
         Position = UDim2.new(1, -38, 0, 12),
-        BackgroundColor3 = COLORS.DarkRed,
+        BackgroundColor3 = COLORS.DeepPurple,
         Text = "×",
         TextColor3 = COLORS.White,
         Font = Enum.Font.GothamBlack,
@@ -2565,7 +2713,7 @@ local function CreateMain()
         ZIndex = 12,
     }, Main)
     Corner(sidebar, 7)
-    Stroke(sidebar, COLORS.DarkRed, 0.7)
+    Stroke(sidebar, COLORS.DeepPurple, 0.7)
     New("UIPadding", {
         PaddingTop = UDim.new(0, 9),
         PaddingLeft = UDim.new(0, 6),
@@ -2590,7 +2738,7 @@ local function CreateMain()
     local pages = {}
     State.Pages = pages
 
-    local catalogNames = {"AUXILIO", "VISUAIS", "MOVIMENTO", "COMBATE", "CONFIGURAÇÕES"}
+    local catalogNames = {"AUXILIO", "VISUAIS", "MOVIMENTO", "CONFIGURAÇÕES", "SUPORTE"}
 
     for _, name in ipairs(catalogNames) do
         local page = New("ScrollingFrame", {
@@ -2601,7 +2749,7 @@ local function CreateMain()
             BackgroundTransparency = 0.06,
             BorderSizePixel = 0,
             ScrollBarThickness = 2,
-            ScrollBarImageColor3 = COLORS.Red,
+            ScrollBarImageColor3 = COLORS.Purple,
             CanvasSize = UDim2.new(0, 0, 0, 0),
             AutomaticCanvasSize = Enum.AutomaticSize.Y,
             ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -2611,7 +2759,7 @@ local function CreateMain()
             ZIndex = 14,
         }, content)
         Corner(page, 7)
-        Stroke(page, COLORS.DarkRed, 0.7)
+        Stroke(page, COLORS.DeepPurple, 0.7)
         New("UIPadding", {
             PaddingTop = UDim.new(0, 5),
             PaddingBottom = UDim.new(0, 5),
@@ -2633,6 +2781,8 @@ local function CreateMain()
     CreateToggleRow(aux, {Id = "hideUIs", Name = "HIDE GAME UIS", Description = "Esconde UIs do jogo, mantendo o COSMIC", Level = 10})
     CreateToggleRow(aux, {Id = "fovCircle", Name = "FOV CIRCLE", Description = "Círculo visual de seleção", Level = 10})
     CreateToggleRow(aux, {Id = "crosshair", Name = "CROSSHAIR", Description = "Mira central personalizada", Level = 10})
+    CreateSectionLabel(aux, "KILLER TOOLS")
+    CreateToggleRow(aux, {Id = "autoFarm", Name = "AUTO FARM KILLER", Description = "Ativa enquanto a Knife estiver equipada", Level = 40})
     CreateValueControl(aux, "TAMANHO DO FOV", State.FOVCircleSize, 80, 500, 10, function(value)
         State.FOVCircleSize = value
         FOVCircle.Size = UDim2.fromOffset(value, value)
@@ -2671,28 +2821,42 @@ local function CreateMain()
         if ReturnToPreviousPosition() then Notify("POSIÇÃO RESTAURADA") else Notify("NENHUMA POSIÇÃO SALVA") end
     end)
 
-    -- COMBATE.
-    local combat = pages.COMBATE
-    CreateSectionLabel(combat, "TRAINING TOOLS")
-    CreateToggleRow(combat, {Id = "practiceMode", Name = "MODO DE TREINO", Description = "Painel de apoio para testes", Level = 10})
-    CreateToggleRow(combat, {Id = "autoFarm", Name = "AUTO FARM KILLER", Description = "Vai atrás do jogador e ativa a Knife; desliga quando a Knife some", Level = 40})
-    local comboLabel = Label(combat, "COMBO: 0", UDim2.new(1, -8, 0, 30), UDim2.fromOffset(4, 0), Enum.Font.SciFi, COLORS.Bright)
-    comboLabel.TextSize = 16
-    State.ComboLabel = comboLabel
-    CreateActionButton(combat, "REGISTRAR COMBO", function()
-        State.Combo += 1
-        comboLabel.Text = "COMBO: " .. State.Combo
-    end)
-    CreateActionButton(combat, "RESETAR COMBO", function()
-        State.Combo = 0
-        comboLabel.Text = "COMBO: 0"
-    end)
-    CreateActionButton(combat, "CONTAR NPCS MCPracticeTarget", function()
-        local count = 0
-        for _, object in ipairs(CollectionService:GetTagged("MCPracticeTarget")) do
-            if object:IsA("Model") and object:IsDescendantOf(workspace) then count += 1 end
-        end
-        Notify("NPCS DE TREINO: " .. count)
+    -- SUPORTE.
+    local support = pages.SUPORTE
+    CreateSectionLabel(support, "CENTRAL DE SUPORTE")
+
+    local supportCard = New("Frame", {
+        Size = UDim2.new(1, -8, 0, 116),
+        BackgroundColor3 = COLORS.Background,
+        BorderSizePixel = 0,
+    }, support)
+    Corner(supportCard, 8)
+    Stroke(supportCard, COLORS.Bright, 1)
+
+    local supportTitle = Label(
+        supportCard,
+        "8 BIT X  /  SUPORTE",
+        UDim2.new(1, -18, 0, 27),
+        UDim2.fromOffset(9, 8),
+        Enum.Font.GrenzeGotisch,
+        COLORS.Bright
+    )
+    supportTitle.TextSize = 14
+
+    local supportMessage = Label(
+        supportCard,
+        "QualQuer Duvida Entre Em Contato Com EasyMoney!",
+        UDim2.new(1, -18, 0, 58),
+        UDim2.fromOffset(9, 39),
+        Enum.Font.GrenzeGotisch,
+        COLORS.White
+    )
+    supportMessage.TextSize = 13
+    supportMessage.TextWrapped = true
+    supportMessage.TextYAlignment = Enum.TextYAlignment.Top
+
+    CreateActionButton(support, "MOSTRAR INFORMAÇÕES DE SUPORTE", function()
+        Notify("QualQuer Duvida Entre Em Contato Com EasyMoney!")
     end)
 
     -- CONFIGURAÇÕES.
@@ -2702,7 +2866,39 @@ local function CreateMain()
     CreateToggleRow(settings, {Id = "autoAnnounceRoles", Name = "ANUNCIAR PAPÉIS NO CHAT", Description = "Envia assassino e sheriff uma vez por rodada", Level = 10})
     CreateToggleRow(settings, {Id = "animatedBorder", Name = "BORDA ANIMADA", Description = "Animação leve do contorno", Level = 10})
     CreateToggleRow(settings, {Id = "transitions", Name = "ANIMAÇÕES DE TRANSIÇÃO", Description = "Transições ao trocar de catálogo", Level = 10})
-    CreateToggleRow(settings, {Id = "compact", Name = "MODO COMPACTO", Description = "Reduz o tamanho do painel", Level = 10})
+    CreateSectionLabel(settings, "10 UTILITÁRIOS LOCAIS")
+    CreateToggleRow(settings, {Id = "fpsCounter", Name = "FPS COUNTER", Description = "Mostra quadros por segundo", Level = 10})
+    CreateToggleRow(settings, {Id = "pingCounter", Name = "PING MONITOR", Description = "Mostra latência aproximada", Level = 10})
+    CreateToggleRow(settings, {Id = "clockWidget", Name = "RELÓGIO", Description = "Mostra a hora local", Level = 10})
+    CreateToggleRow(settings, {Id = "sessionTimer", Name = "TEMPO DE SESSÃO", Description = "Conta o tempo desde a inicialização", Level = 10})
+    CreateToggleRow(settings, {Id = "positionHUD", Name = "COORDENADAS", Description = "Mostra X, Y e Z do personagem", Level = 10})
+    CreateToggleRow(settings, {Id = "speedHUD", Name = "SPEED HUD", Description = "Mostra WalkSpeed atual", Level = 10})
+    CreateToggleRow(settings, {Id = "healthHUD", Name = "HEALTH HUD", Description = "Mostra vida e vida máxima", Level = 10})
+    CreateToggleRow(settings, {Id = "playerCountHUD", Name = "PLAYER COUNT", Description = "Mostra jogadores na sessão", Level = 10})
+    CreateToggleRow(settings, {Id = "cameraHUD", Name = "CAMERA INFO", Description = "Mostra o FOV atual da câmera", Level = 10})
+    CreateToggleRow(settings, {Id = "lowEffects", Name = "LOW EFFECTS", Description = "Reduz a frequência das animações decorativas", Level = 10})
+
+    CreateSectionLabel(settings, "AÇÕES RÁPIDAS")
+    CreateActionButton(settings, "CENTRALIZAR PAINEL", function()
+        if State.Main then
+            Tween(State.Main, 0.18, {Position = UDim2.fromScale(0.5, 0.5)})
+        end
+    end)
+    CreateActionButton(settings, "ATUALIZAR ESP", function()
+        for _, data in pairs(State.PlayerESP) do
+            HidePlayerESPData(data)
+        end
+        UpdatePlayerESP()
+        Notify("ESP ATUALIZADA")
+    end)
+    CreateActionButton(settings, "RESTAURAR FOV DA CÂMERA", function()
+        local camera = workspace.CurrentCamera
+        if camera then
+            camera.FieldOfView = State.OriginalCameraFOV or 70
+            Notify("FOV DA CÂMERA RESTAURADO")
+        end
+    end)
+
     CreateSectionLabel(settings, "ATALHO")
     local keyButton = CreateActionButton(settings, "TECLA DO MENU: RIGHTCONTROL", function()
         State.WaitingForKey = true
@@ -2725,7 +2921,7 @@ local function CreateMain()
         local yes = New("TextButton", {
             Size = UDim2.fromOffset(112, 32),
             Position = UDim2.fromOffset(18, 70),
-            BackgroundColor3 = COLORS.DarkRed,
+            BackgroundColor3 = COLORS.DeepPurple,
             Text = "CONFIRMAR",
             TextColor3 = COLORS.White,
             Font = Enum.Font.GothamBold,
@@ -2756,8 +2952,8 @@ local function CreateMain()
         AUXILIO = "◎",
         VISUAIS = "◈",
         MOVIMENTO = "↗",
-        COMBATE = "✦",
         ["CONFIGURAÇÕES"] = "⚙",
+        SUPORTE = "✉",
     }
 
     local function SelectTab(name)
@@ -2770,7 +2966,7 @@ local function CreateMain()
 
         for tabName, button in pairs(State.TabButtons) do
             local active = tabName == name
-            Tween(button, 0.13, {BackgroundColor3 = active and COLORS.DarkRed or COLORS.Panel2})
+            Tween(button, 0.13, {BackgroundColor3 = active and COLORS.DeepPurple or COLORS.Panel2})
             button.TextColor3 = active and COLORS.White or COLORS.Gray
         end
 
@@ -2786,7 +2982,7 @@ local function CreateMain()
     for _, name in ipairs(catalogNames) do
         local button = New("TextButton", {
             Size = UDim2.new(1, -4, 0, 34),
-            BackgroundColor3 = name == "AUXILIO" and COLORS.DarkRed or COLORS.Panel2,
+            BackgroundColor3 = name == "AUXILIO" and COLORS.DeepPurple or COLORS.Panel2,
             Text = icons[name] .. "  " .. name,
             TextColor3 = name == "AUXILIO" and COLORS.White or COLORS.Gray,
             Font = Enum.Font.GothamBold,
@@ -3058,6 +3254,9 @@ local renderAccumulator = 0
 local movementAccumulator = 0
 local roleAccumulator = 0
 local autoFarmAccumulator = 0
+local fpsWindowElapsed = 0
+local fpsFrameCount = 0
+local currentFPS = 0
 
 Connect(RunService.RenderStepped, function(deltaTime)
     if not State.Running then return end
@@ -3066,9 +3265,19 @@ Connect(RunService.RenderStepped, function(deltaTime)
     movementAccumulator += deltaTime
     roleAccumulator += deltaTime
     autoFarmAccumulator += deltaTime
+    fpsWindowElapsed += deltaTime
+    fpsFrameCount += 1
 
-    -- Permanent star animation: 8 updates per second.
-    if renderAccumulator >= 1 / 8 then
+    if fpsWindowElapsed >= 0.5 then
+        currentFPS = math.floor(fpsFrameCount / math.max(fpsWindowElapsed, 0.001) + 0.5)
+        fpsWindowElapsed = 0
+        fpsFrameCount = 0
+        UpdateUtilityHUD(currentFPS)
+    end
+
+    -- Permanent star animation. Low Effects lowers only its update frequency.
+    local starInterval = State.Features.lowEffects and 0.35 or 0.125
+    if renderAccumulator >= starInterval then
         renderAccumulator = 0
         for _, data in ipairs(State.Stars) do
             local star = data.Object
@@ -3137,7 +3346,7 @@ Connect(RunService.RenderStepped, function(deltaTime)
     -- Animated border.
     if State.MainStroke and State.Features.animatedBorder then
         local pulse = (math.sin(os.clock() * 1.4) + 1) / 2
-        State.MainStroke.Color = Color3.fromRGB(105 + pulse * 90, 45 + pulse * 35, 155 + pulse * 95)
+        State.MainStroke.Color = Color3.fromRGB(105 + pulse * 90, 65 + pulse * 55, 155 + pulse * 100)
     end
 end)
 
@@ -3281,7 +3490,7 @@ local function CreateLicenseScreen()
         ZIndex = 302,
     }, card)
     Corner(input, 6)
-    Stroke(input, COLORS.Red, 1)
+    Stroke(input, COLORS.Purple, 1)
 
     local errorLabel = Label(card, "", UDim2.new(1, -30, 0, 20), UDim2.fromOffset(15, 139), Enum.Font.Gotham, COLORS.Bright)
     errorLabel.TextSize = 9
@@ -3290,7 +3499,7 @@ local function CreateLicenseScreen()
     local activate = New("TextButton", {
         Size = UDim2.new(1, -40, 0, 43),
         Position = UDim2.fromOffset(20, 172),
-        BackgroundColor3 = COLORS.DarkRed,
+        BackgroundColor3 = COLORS.DeepPurple,
         Text = "ATIVAR LICENÇA",
         TextColor3 = COLORS.White,
         Font = Enum.Font.GothamBlack,
@@ -3299,7 +3508,7 @@ local function CreateLicenseScreen()
         ZIndex = 302,
     }, card)
     Corner(activate, 6)
-    Stroke(activate, COLORS.Red, 0.8)
+    Stroke(activate, COLORS.Purple, 0.8)
 
     local activating = false
     local function ActivateLicense()
@@ -3391,5 +3600,5 @@ end
 CreateLicenseScreen()
 
 --============================================================
--- END 8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA
+-- END 8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA PURPLE FRAKTUR
 --============================================================
