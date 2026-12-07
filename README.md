@@ -1,6 +1,6 @@
 --[[
 ============================================================
-              COSMIC DEMON V1 BETA - BLACK STAR (ROLE FIX)
+              COSMIC DEMON V1 BETA - BLACK STAR (AIM TOGGLE + ESP FIX)
                     SINGLE LOCALSCRIPT
 ============================================================
 Place: StarterPlayer > StarterPlayerScripts
@@ -13,8 +13,8 @@ Included:
 - Permanent lightweight star background
 - Player ESP: 2D box, name, distance, health, role label
 - Optional through-wall ESP for the experience creator/admin
-- AUXILIO: hold right mouse button to camera-follow a visible player
-  (creator/admin only; sticky target; supports Shift Lock center)
+- AUXILIO: click right mouse button once to lock, click again to unlock;
+  supports Shift Lock center and keeps a valid target selected
 - Event-driven role alert when a replicated Knife/Gun Tool appears in a
   player's Character or Backpack; role clears when the Tool leaves both;
   role cache resets every 142 seconds unless an actual round transition resets it earlier
@@ -64,7 +64,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local CONFIG = {
     Name = "COSMIC DEMON",
-    Version = "V1 BETA BLACK STAR - ROLE FIX",
+    Version = "V1 BETA BLACK STAR - AIM TOGGLE + ESP STABILITY FIX",
 
     -- Accepts the supplied PlaceId or UniverseId.
     AllowedExperienceId = 142823291,
@@ -77,7 +77,7 @@ local CONFIG = {
     MenuKey = Enum.KeyCode.RightControl,
     StarCount = 34,
 
-    ESPUpdateRate = 1 / 30,
+    ESPUpdateRate = 1 / 30, -- stable 30 Hz overlay refresh
     RoleScanRate = 0.20, -- fast fallback scan; inventory events trigger immediate rechecks
     MovementUpdateRate = 1 / 30,
 
@@ -92,6 +92,7 @@ local CONFIG = {
     DefaultFOVCircle = 220,
     AimRadius = 190,
     AimSmoothness = 0.18,
+    AimAcquireInterval = 0.12,
 
     RoleRoundSeconds = 142, -- 2 minutes 22 seconds if no round attributes are published
     RoleAlertSeconds = 3,
@@ -254,8 +255,9 @@ local State = {
     TrailObject = nil,
     TrailAttachments = {},
 
-    AimHeld = false,
+    AimToggled = false,
     CurrentAimTarget = nil,
+    LastAimAcquire = 0,
 
     LastRoundId = nil,
     LastRoundActive = nil,
@@ -405,15 +407,15 @@ end
 -- 07. SCREEN GUI AND STARFIELD
 --============================================================
 
-local oldGui = PlayerGui:FindFirstChild("CosmicDemonV15")
+local oldGui = PlayerGui:FindFirstChild("CosmicDemonV1Beta_AimToggle")
 if oldGui then
     oldGui:Destroy()
 end
 
 local Screen = New("ScreenGui", {
-    Name = "CosmicDemonV15",
+    Name = "CosmicDemonV1Beta_AimToggle",
     ResetOnSpawn = false,
-    IgnoreGuiInset = true,
+    IgnoreGuiInset = true, -- matches WorldToViewportPoint ESP coordinates
     DisplayOrder = 10000,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 }, PlayerGui)
@@ -525,6 +527,7 @@ local function CreatePlayerESP(player)
         TextSize = 10,
         TextXAlignment = Enum.TextXAlignment.Center,
         TextYAlignment = Enum.TextYAlignment.Bottom,
+        AnchorPoint = Vector2.new(0, 0),
         Visible = false,
         ZIndex = 102,
     }, Screen)
@@ -563,48 +566,72 @@ ESPRaycastParams.FilterType = Enum.RaycastFilterType.Exclude
 ESPRaycastParams.IgnoreWater = true
 
 local function IsCharacterVisible(camera, character, root)
-    -- Administrative through-wall mode is intentionally local to the creator/admin.
+    -- In the authorized experience, the optional through-wall setting can
+    -- display a target through geometry. Otherwise one raycast is sufficient.
     if State.Features.espThroughWalls and State.IsAdmin then
         return true
     end
 
-    ESPRaycastParams.FilterDescendantsInstances = { LocalPlayer.Character }
-    local origin = camera.CFrame.Position
-    local sampleParts = {
-        character:FindFirstChild("Head"),
-        root,
-        character:FindFirstChild("UpperTorso") or character:FindFirstChild("Torso"),
-    }
-
-    for _, part in ipairs(sampleParts) do
-        if part and part:IsA("BasePart") then
-            local direction = part.Position - origin
-            local result = workspace:Raycast(origin, direction, ESPRaycastParams)
-            if result == nil or result.Instance:IsDescendantOf(character) then
-                return true
-            end
-        end
+    if not camera or not character or not root then
+        return false
     end
 
-    return false
+    ESPRaycastParams.FilterDescendantsInstances = { LocalPlayer.Character }
+    local origin = camera.CFrame.Position
+    local direction = root.Position - origin
+    if direction.Magnitude <= 0.01 then
+        return true
+    end
+
+    local result = workspace:Raycast(origin, direction, ESPRaycastParams)
+    return result == nil or result.Instance:IsDescendantOf(character)
 end
 
-local function GetCharacterBounds(character, camera)
+local function GetCharacterBounds(character, camera, root)
+    if not character or not character.Parent or not camera or not root or not root.Parent then
+        return nil
+    end
+
+    local viewport = camera.ViewportSize
+    if viewport.X <= 0 or viewport.Y <= 0 then
+        return nil
+    end
+
+    -- Reject targets behind the camera or far outside the screen before
+    -- projecting model corners. This prevents huge boxes when a character
+    -- crosses the camera near-plane or teleports behind the camera.
+    local rootPoint = camera:WorldToViewportPoint(root.Position)
+    if rootPoint.Z <= 0.1 then
+        return nil
+    end
+
+    if rootPoint.X < -viewport.X * 0.25
+        or rootPoint.X > viewport.X * 1.25
+        or rootPoint.Y < -viewport.Y * 0.25
+        or rootPoint.Y > viewport.Y * 1.25 then
+        return nil
+    end
+
     local ok, boxCFrame, boxSize = pcall(function()
         return character:GetBoundingBox()
     end)
-
     if not ok or not boxCFrame or not boxSize then
+        return nil
+    end
+
+    if boxSize.X <= 0 or boxSize.Y <= 0 or boxSize.Z <= 0 then
         return nil
     end
 
     local minX, minY = math.huge, math.huge
     local maxX, maxY = -math.huge, -math.huge
     local frontCount = 0
+    local cornerCount = 0
 
     for x = -1, 1, 2 do
         for y = -1, 1, 2 do
             for z = -1, 1, 2 do
+                cornerCount += 1
                 local worldPoint = boxCFrame:PointToWorldSpace(Vector3.new(
                     boxSize.X * x / 2,
                     boxSize.Y * y / 2,
@@ -612,23 +639,36 @@ local function GetCharacterBounds(character, camera)
                 ))
 
                 local screenPoint = camera:WorldToViewportPoint(worldPoint)
-                if screenPoint.Z > 0 then
-                    frontCount += 1
-                    minX = math.min(minX, screenPoint.X)
-                    minY = math.min(minY, screenPoint.Y)
-                    maxX = math.max(maxX, screenPoint.X)
-                    maxY = math.max(maxY, screenPoint.Y)
+                -- All eight corners must be in front. Partial projection near
+                -- the camera plane was the main cause of flickering/giant boxes.
+                if screenPoint.Z <= 0.1 then
+                    return nil
                 end
+
+                frontCount += 1
+                minX = math.min(minX, screenPoint.X)
+                minY = math.min(minY, screenPoint.Y)
+                maxX = math.max(maxX, screenPoint.X)
+                maxY = math.max(maxY, screenPoint.Y)
             end
         end
     end
 
-    if frontCount < 4 then
+    if frontCount ~= cornerCount then
         return nil
     end
 
-    local viewport = camera.ViewportSize
     if maxX < 0 or maxY < 0 or minX > viewport.X or minY > viewport.Y then
+        return nil
+    end
+
+    local width = maxX - minX
+    local height = maxY - minY
+
+    -- Sanity limits prevent a single bad projection from covering the screen.
+    if width < 3 or height < 5
+        or width > viewport.X * 0.85
+        or height > viewport.Y * 0.95 then
         return nil
     end
 
@@ -637,15 +677,33 @@ local function GetCharacterBounds(character, camera)
     maxX = math.clamp(maxX, 0, viewport.X)
     maxY = math.clamp(maxY, 0, viewport.Y)
 
-    if maxX - minX < 2 or maxY - minY < 2 then
+    width = maxX - minX
+    height = maxY - minY
+
+    if width < 3 or height < 5 then
         return nil
     end
 
-    return minX, minY, maxX - minX, maxY - minY
+    return minX, minY, width, height
+end
+
+local function HidePlayerESPData(data)
+    if not data then
+        return
+    end
+    if data.Holder and data.Holder.Parent then
+        data.Holder.Visible = false
+    end
+    if data.Info and data.Info.Parent then
+        data.Info.Visible = false
+        data.Info.Text = ""
+    end
 end
 
 local function UpdatePlayerESP()
-    if not State.Running then return end
+    if not State.Running then
+        return
+    end
 
     local boxOn = State.Features.espBox
     local textOn = State.Features.espName
@@ -655,8 +713,7 @@ local function UpdatePlayerESP()
 
     if not boxOn and not textOn then
         for _, data in pairs(State.PlayerESP) do
-            data.Holder.Visible = false
-            data.Info.Visible = false
+            HidePlayerESPData(data)
         end
         return
     end
@@ -664,79 +721,115 @@ local function UpdatePlayerESP()
     local camera = workspace.CurrentCamera
     if not camera then
         for _, data in pairs(State.PlayerESP) do
-            if data.Holder then data.Holder.Visible = false end
-            if data.Info then data.Info.Visible = false end
+            HidePlayerESPData(data)
         end
         return
     end
 
     for player, data in pairs(State.PlayerESP) do
-        local character = player.Character
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        local root = character and character:FindFirstChild("HumanoidRootPart")
+        local ok = pcall(function()
+            if not player or player.Parent ~= Players
+                or not data.Holder or not data.Holder.Parent
+                or not data.Info or not data.Info.Parent then
+                HidePlayerESPData(data)
+                return
+            end
 
-        if not character or not humanoid or not root or humanoid.Health <= 0 then
-            data.Holder.Visible = false
-            data.Info.Visible = false
-            continue
-        end
+            local character = player.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            local root = character and character:FindFirstChild("HumanoidRootPart")
 
-        local x, y, width, height = GetCharacterBounds(character, camera)
-        if not x then
-            data.Holder.Visible = false
-            data.Info.Visible = false
-            continue
-        end
+            if not character or not character.Parent
+                or not humanoid or humanoid.Health <= 0
+                or not root or not root:IsA("BasePart") then
+                HidePlayerESPData(data)
+                return
+            end
 
-        if not IsCharacterVisible(camera, character, root) then
-            data.Holder.Visible = false
-            data.Info.Visible = false
-            continue
-        end
+            local x, y, width, height = GetCharacterBounds(character, camera, root)
+            if not x then
+                HidePlayerESPData(data)
+                return
+            end
 
-        if boxOn then
-            local holder = data.Holder
-            holder.Position = UDim2.fromOffset(x, y)
-            holder.Size = UDim2.fromOffset(width, height)
-            holder.Visible = true
+            if not IsCharacterVisible(camera, character, root) then
+                HidePlayerESPData(data)
+                return
+            end
 
-            local top, bottom, left, right = table.unpack(data.Edges)
-            top.Position = UDim2.fromOffset(0, 0)
-            top.Size = UDim2.new(1, 0, 0, 2)
-            bottom.Position = UDim2.new(0, 0, 1, -2)
-            bottom.Size = UDim2.new(1, 0, 0, 2)
-            left.Position = UDim2.fromOffset(0, 0)
-            left.Size = UDim2.new(0, 2, 1, 0)
-            right.Position = UDim2.new(1, -2, 0, 0)
-            right.Size = UDim2.new(0, 2, 1, 0)
-        else
-            data.Holder.Visible = false
-        end
-
-        local lines = {}
-        if State.Features.espName then
-            table.insert(lines, player.DisplayName)
-        end
-        if State.Features.espDistance then
-            local distance = (camera.CFrame.Position - root.Position).Magnitude
-            table.insert(lines, string.format("%d studs", math.floor(distance)))
-        end
-        if State.Features.espHealth then
-            table.insert(lines, string.format("HP %d/%d", math.floor(humanoid.Health), math.floor(humanoid.MaxHealth)))
-        end
-        if State.Features.espRole then
             local roleData = State.RoleCache[player]
-            if roleData then
+            local edgeColor = COLORS.Bright
+            if roleData and roleData.Role == "SHERIFF" then
+                edgeColor = COLORS.Gold
+            elseif roleData and roleData.Role == "ASSASSINO" then
+                edgeColor = COLORS.Bright
+            end
+
+            if boxOn then
+                local holder = data.Holder
+                holder.Position = UDim2.fromOffset(x, y)
+                holder.Size = UDim2.fromOffset(width, height)
+                holder.Visible = true
+
+                local top, bottom, left, right = table.unpack(data.Edges)
+                for _, edge in ipairs(data.Edges) do
+                    edge.BackgroundColor3 = edgeColor
+                end
+
+                top.Position = UDim2.fromOffset(0, 0)
+                top.Size = UDim2.new(1, 0, 0, 2)
+                bottom.Position = UDim2.new(0, 0, 1, -2)
+                bottom.Size = UDim2.new(1, 0, 0, 2)
+                left.Position = UDim2.fromOffset(0, 0)
+                left.Size = UDim2.new(0, 2, 1, 0)
+                right.Position = UDim2.new(1, -2, 0, 0)
+                right.Size = UDim2.new(0, 2, 1, 0)
+            else
+                data.Holder.Visible = false
+            end
+
+            local lines = {}
+            if State.Features.espName then
+                table.insert(lines, player.DisplayName)
+            end
+            if State.Features.espDistance then
+                local distance = (camera.CFrame.Position - root.Position).Magnitude
+                table.insert(lines, string.format("%d studs", math.floor(distance)))
+            end
+            if State.Features.espHealth then
+                table.insert(lines, string.format(
+                    "HP %d/%d",
+                    math.floor(humanoid.Health),
+                    math.floor(humanoid.MaxHealth)
+                ))
+            end
+            if State.Features.espRole and roleData then
                 table.insert(lines, roleData.Role)
             end
-        end
 
-        if #lines > 0 then
-            data.Info.Text = table.concat(lines, "  |  ")
-            data.Info.Position = UDim2.fromOffset(x + width / 2 - 110, math.max(0, y - 23))
-            data.Info.Visible = true
-        else
-            data.Info.Visible = false
+            if textOn and #lines > 0 then
+                data.Info.Text = table.concat(lines, "  |  ")
+                data.Info.Position = UDim2.fromOffset(
+                    x + width / 2 - 110,
+                    math.max(0, y - 23)
+                )
+                data.Info.Visible = true
+                if roleData and roleData.Role == "SHERIFF" then
+                    data.Info.TextColor3 = COLORS.Gold
+                elseif roleData and roleData.Role == "ASSASSINO" then
+                    data.Info.TextColor3 = COLORS.Bright
+                else
+                    data.Info.TextColor3 = COLORS.White
+                end
+            else
+                data.Info.Visible = false
+                data.Info.Text = ""
+            end
+        end)
+
+        if not ok then
+            -- One bad character/overlay must not break the entire ESP update.
+            HidePlayerESPData(data)
         end
     end
 end
@@ -1424,7 +1517,7 @@ local function ReturnToPreviousPosition()
 end
 
 --============================================================
--- 13. AIM ASSIST: HOLD RIGHT MOUSE BUTTON
+-- 13. AIM ASSIST: TOGGLE WITH RIGHT MOUSE BUTTON
 --============================================================
 
 local AimRaycastParams = RaycastParams.new()
@@ -1476,42 +1569,69 @@ local function FindAimTarget()
 end
 
 local function UpdateAimAssist(deltaTime)
-    if not State.Features.aimAssist or not State.AimHeld or not State.IsAdmin then
+    if not State.Features.aimAssist or not State.AimToggled or not State.IsAdmin then
         State.CurrentAimTarget = nil
         return
     end
 
     local camera = workspace.CurrentCamera
-    if not camera then return end
+    if not camera then
+        return
+    end
 
     local target = State.CurrentAimTarget
     local targetCharacter = target and target.Character
     local targetHumanoid = targetCharacter and targetCharacter:FindFirstChildOfClass("Humanoid")
-    local targetRoot = targetCharacter and (targetCharacter:FindFirstChild("Head") or targetCharacter:FindFirstChild("HumanoidRootPart"))
+    local targetRoot = targetCharacter and (
+        targetCharacter:FindFirstChild("Head")
+        or targetCharacter:FindFirstChild("HumanoidRootPart")
+    )
 
-    if not target or not target.Parent or not targetHumanoid or targetHumanoid.Health <= 0 or not targetRoot then
-        target = FindAimTarget()
-        State.CurrentAimTarget = target
+    -- Keep the lock active until the user clicks M2 again. If the current
+    -- player leaves, dies, or respawns without a valid root, acquire another.
+    if not target or target.Parent ~= Players
+        or not targetHumanoid or targetHumanoid.Health <= 0
+        or not targetRoot then
+        local now = os.clock()
+        if now - State.LastAimAcquire >= CONFIG.AimAcquireInterval then
+            State.LastAimAcquire = now
+            target = FindAimTarget()
+            State.CurrentAimTarget = target
+        else
+            target = State.CurrentAimTarget
+        end
     end
 
-    if not target then return end
+    if not target then
+        return
+    end
 
     local character = target.Character
-    local head = character and (character:FindFirstChild("Head") or character:FindFirstChild("HumanoidRootPart"))
+    local head = character and (
+        character:FindFirstChild("Head")
+        or character:FindFirstChild("HumanoidRootPart")
+    )
+
     if not head then
         State.CurrentAimTarget = nil
         return
     end
 
+    -- Keep the selected player locked while temporarily occluded; do not
+    -- clear the lock and jump to another player merely because a wall passes
+    -- between the camera and the selected character.
     if not IsTargetVisible(camera, character, head) then
-        State.CurrentAimTarget = nil
         return
     end
 
-    -- Keeps the current camera type; works with Shift Lock camera mode.
     local origin = camera.CFrame.Position
     local desired = CFrame.lookAt(origin, head.Position)
-    local alpha = math.clamp(deltaTime / math.max(CONFIG.AimSmoothness, 0.01), 0, 1)
+    local alpha = math.clamp(
+        deltaTime / math.max(CONFIG.AimSmoothness, 0.01),
+        0,
+        1
+    )
+
     camera.CFrame = camera.CFrame:Lerp(desired, alpha)
 end
 
@@ -1848,8 +1968,9 @@ local function SetFeature(id, enabled)
     local ok, result = pcall(function()
         if id == "aimAssist" then
             if not enabled then
-                State.AimHeld = false
+                State.AimToggled = false
                 State.CurrentAimTarget = nil
+                State.LastAimAcquire = 0
             end
         elseif id == "hideUIs" then
             HideGameUIs(enabled)
@@ -2199,7 +2320,7 @@ local function CreateMain()
     -- AUXILIO.
     local aux = pages.AUXILIO
     CreateSectionLabel(aux, "AIM ASSIST")
-    CreateToggleRow(aux, {Id = "aimAssist", Name = "AIMBOT / AIM LOCK", Description = "Segure M2 para acompanhar o alvo mais próximo", Level = 10})
+    CreateToggleRow(aux, {Id = "aimAssist", Name = "AIMBOT / AIM LOCK", Description = "Clique M2 para travar; clique M2 novamente para soltar", Level = 10})
     CreateToggleRow(aux, {Id = "roleAlert", Name = "ROLE ALERT", Description = "Aviso de 3 segundos ao detectar papel", Level = 10})
     CreateToggleRow(aux, {Id = "hideUIs", Name = "HIDE GAME UIS", Description = "Esconde UIs do jogo, mantendo o COSMIC", Level = 10})
     CreateToggleRow(aux, {Id = "fovCircle", Name = "FOV CIRCLE", Description = "Círculo visual de seleção", Level = 10})
@@ -2506,7 +2627,7 @@ local function CreateFloatingButton()
 end
 
 --============================================================
--- 21. INPUT: MENU KEY / AIM HOLD M2 / SHIFT LOCK
+-- 21. INPUT: MENU KEY / AIM TOGGLE M2 / SHIFT LOCK
 --============================================================
 
 Connect(UserInputService.InputBegan, function(input, processed)
@@ -2517,24 +2638,42 @@ Connect(UserInputService.InputBegan, function(input, processed)
                 Notify("ALTERAÇÃO CANCELADA")
                 return
             end
+
             State.MenuKey = input.KeyCode
             State.WaitingForKey = false
+
             if State.MenuKeyButton and State.MenuKeyButton.Parent then
                 State.MenuKeyButton.Text = "TECLA DO MENU: " .. input.KeyCode.Name
             end
+
             Notify("ATALHO: " .. input.KeyCode.Name)
         end
         return
     end
 
-    if input.UserInputType == Enum.UserInputType.MouseButton2 then
-        if not processed and State.Features.aimAssist and State.IsAdmin then
-            State.AimHeld = true
-            State.CurrentAimTarget = FindAimTarget()
-        end
+    if processed then
+        return
     end
 
-    if processed then return end
+    if input.UserInputType == Enum.UserInputType.MouseButton2
+        and State.Features.aimAssist and State.IsAdmin then
+
+        if State.AimToggled then
+            State.AimToggled = false
+            State.CurrentAimTarget = nil
+            State.LastAimAcquire = 0
+            Notify("AIMBOT DESATIVADO")
+        else
+            State.AimToggled = true
+            State.LastAimAcquire = os.clock()
+            State.CurrentAimTarget = FindAimTarget()
+            Notify(State.CurrentAimTarget
+                and ("AIMBOT: " .. State.CurrentAimTarget.DisplayName)
+                or "AIMBOT ATIVO: PROCURANDO ALVO")
+        end
+
+        return
+    end
 
     if input.KeyCode == State.MenuKey and State.Main then
         State.MenuOpen = not State.MenuOpen
@@ -2542,12 +2681,8 @@ Connect(UserInputService.InputBegan, function(input, processed)
     end
 end)
 
-Connect(UserInputService.InputEnded, function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton2 then
-        State.AimHeld = false
-        State.CurrentAimTarget = nil
-    end
-end)
+-- M2 is a toggle now: releasing the mouse button does not unlock.
+-- The next MouseButton2 click is handled by InputBegan above.
 
 --============================================================
 -- 22. RUNTIME UPDATE LOOPS
@@ -2575,8 +2710,8 @@ Connect(RunService.RenderStepped, function(deltaTime)
         end
     end
 
-    -- Aim assist updates while M2 is held. It never changes CameraType,
-    -- so Roblox Shift Lock remains in control of its normal camera mode.
+    -- Aim assist remains active after one M2 click and stops on the next M2 click.
+    -- CameraType is never changed, so Shift Lock remains compatible.
     UpdateAimAssist(deltaTime)
 
     -- Smooth fly direction.
@@ -2603,9 +2738,18 @@ Connect(RunService.RenderStepped, function(deltaTime)
 
     end
 
-    -- ESP updates at a controlled rate.
+    -- ESP updates at a controlled rate. The overlay objects are created once
+    -- per player and hidden immediately when projection/character state is invalid.
     if os.clock() - State.LastESPUpdate >= CONFIG.ESPUpdateRate then
         State.LastESPUpdate = os.clock()
+
+        for player, data in pairs(State.PlayerESP) do
+            if player.Parent ~= Players then
+                HidePlayerESPData(data)
+                RemovePlayerESP(player)
+            end
+        end
+
         UpdatePlayerESP()
     end
 
@@ -2630,7 +2774,9 @@ local function Shutdown()
     if not State.Running then return end
     State.Running = false
 
-    State.AimHeld = false
+    State.AimToggled = false
+    State.CurrentAimTarget = nil
+    State.LastAimAcquire = 0
     StopFly()
     if State.NoclipConnection then
         State.NoclipConnection:Disconnect()
@@ -2798,7 +2944,7 @@ local function CreateLicenseScreen()
         if not State.IsAdmin then
             Notify("MODO VISUAL: FUNÇÕES ADMINISTRATIVAS BLOQUEADAS")
         else
-            Notify("COSMIC DEMON V1 BETA INICIADO")
+            Notify("COSMIC DEMON V1 BETA - AIM TOGGLE / ESP FIX")
         end
 
         task.spawn(function()
