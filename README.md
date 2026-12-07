@@ -1,6 +1,6 @@
 --[[
 ============================================================
-              8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA PLUS 25
+              8 BIT X MURDER MYSTERY - COSMIC DEMON V1 BETA PURPLE REBUILD
                     SINGLE LOCALSCRIPT
 ============================================================
 Place: StarterPlayer > StarterPlayerScripts
@@ -11,7 +11,9 @@ Included:
 - Pure black/purple/white compact UI, Serif Bold typography, left sidebar and internal scrolling
 - Independent draggable floating 👺 button
 - Permanent lightweight star background
-- Player ESP: 2D box, name, distance, health, role label, all white, optional Killer-only filter
+- Player ESP: stable 2D box, name, distance, health, role label, configurable purple/lilac/white color
+- ESP showcase preview embedded in the Visuals catalog
+- Optional through-wall overlay in the whitelisted experience
 - Killer Auto Farm: when armed, waits for an equipped Knife, teleports behind a nearby player and calls Tool:Activate; stops when Knife disappears
 - Automatic once-per-round chat announcement when both Assassin and Sheriff are detected through replicated Tools
 - Optional through-wall ESP for the experience creator/admin
@@ -25,7 +27,9 @@ Included:
 - Local test godmode (server may override it)
 - Hide other PlayerGui ScreenGuis and supported CoreGui elements
 - Local demo keys: 1 / 7 / 30 days / lifetime, with a client-side expiry timer
-- 25 extra controls: aim options, local tool cooldown helper, CoreGui toggles and diagnostics
+- 25 extra controls: aim options, local tool activation helper, CoreGui toggles and diagnostics
+- Local invisibility effect (only this client sees the transparency change)
+- Local BindableEvent module bus for coordinating features inside this LocalScript
 - Short animated loading screen before the license card
 
 AUTHORIZATION:
@@ -35,8 +39,10 @@ This is a client-side gate, not secure server authentication.
 The Roblox server can still reject or correct client-side changes.
 
 LIMITATIONS:
-- One LocalScript cannot force server-authoritative movement,
-  health, damage immunity, or collision rules. Server systems may correct client changes.
+- A LocalScript cannot create or control a Roblox server. The BindableEvent below is a client-only module bus.
+- A LocalScript cannot force server-authoritative movement, coins, health, damage immunity,
+  tool cooldowns, or collision rules. Server systems may correct client changes.
+- Local invisibility changes only this client's view; other players may still see the character.
 - INTANGIBILIDADE / NOCLIP disables local character collisions; it is not server-side invulnerability.
 - Role scanning checks replicated Tool names/attributes in Character and Backpack.
   It cannot inspect private inventories or server-only role data that the client does not receive.
@@ -71,7 +77,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local CONFIG = {
     Name = "8 BIT X MURDER MYSTERY",
-    Version = "V1 BETA - PLUS 25 / LOADING / AIM TOOL",
+    Version = "V1 BETA - PURPLE ESP / LOCAL INVISIBILITY / ESP PREVIEW",
 
     -- Accepts the supplied PlaceId or UniverseId.
     AllowedExperienceId = 142823291,
@@ -83,6 +89,7 @@ local CONFIG = {
     StarCount = 30,
 
     ESPUpdateRate = 1 / 30, -- stable 30 Hz overlay refresh
+    ESPMaxDistance = 2500,
     RoleScanRate = 0.20, -- fast fallback scan; inventory events trigger immediate rechecks
     MovementUpdateRate = 1 / 30,
 
@@ -155,6 +162,13 @@ local COLORS = {
 
 }
 
+-- ESP color presets are intentionally limited to the requested palette.
+local ESP_COLOR_PRESETS = {
+    {Name = "ROXO", Color = Color3.fromRGB(190, 120, 255)},
+    {Name = "LILÁS", Color = Color3.fromRGB(220, 185, 255)},
+    {Name = "BRANCO", Color = Color3.fromRGB(255, 255, 255)},
+}
+
 --============================================================
 -- 03. AUTHORIZATION BY EXPERIENCE ID ONLY
 --============================================================
@@ -196,6 +210,8 @@ local State = {
         espRole = true,
         espThroughWalls = IS_ADMIN,
         espOnlyKiller = false,
+        espPreview = true,
+        localInvisible = false,
         roleAlert = true,
         autoAnnounceRoles = true,
         autoFarm = false,
@@ -256,6 +272,12 @@ local State = {
     FOVCircleSize = CONFIG.DefaultFOVCircle,
     Combo = 0,
     SessionStarted = os.clock(),
+    ESPColorIndex = 1,
+    ESPColorName = "ROXO",
+    ESPColor = Color3.fromRGB(190, 120, 255),
+    LocalTransparencyOriginal = {},
+    LocalInvisibleConnection = nil,
+    ClientModuleBus = nil,
     UtilityHUD = nil,
     UtilityHUDText = nil,
 
@@ -517,6 +539,13 @@ local Screen = New("ScreenGui", {
 
 State.Screen = Screen
 
+-- Local module bus: coordinates independent features inside this LocalScript.
+-- This is NOT a Roblox server and does not grant server authority.
+local ClientModuleBus = Instance.new("BindableEvent")
+ClientModuleBus.Name = "8BitXClientModuleBus"
+ClientModuleBus.Parent = Screen
+State.ClientModuleBus = ClientModuleBus
+
 -- Larger, consistent Serif Bold typography. This also catches text objects
 -- created later (notifications, ESP labels and dynamic catalog rows).
 local function ApplySerifBoldTypography(object)
@@ -668,6 +697,8 @@ local function CreatePlayerESP(player)
         Holder = holder,
         Edges = edges,
         Info = info,
+        LastBounds = nil,
+        LastValidAt = 0,
     }
 end
 
@@ -729,18 +760,16 @@ local function GetCharacterBounds(character, camera, root)
         return nil
     end
 
-    -- Reject targets behind the camera or far outside the screen before
-    -- projecting model corners. This prevents huge boxes when a character
-    -- crosses the camera near-plane or teleports behind the camera.
     local rootPoint = camera:WorldToViewportPoint(root.Position)
     if rootPoint.Z <= 0.1 then
         return nil
     end
 
-    if rootPoint.X < -viewport.X * 0.25
-        or rootPoint.X > viewport.X * 1.25
-        or rootPoint.Y < -viewport.Y * 0.25
-        or rootPoint.Y > viewport.Y * 1.25 then
+    -- A modest off-screen margin prevents boxes from flickering at screen edges.
+    if rootPoint.X < -viewport.X * 0.45
+        or rootPoint.X > viewport.X * 1.45
+        or rootPoint.Y < -viewport.Y * 0.45
+        or rootPoint.Y > viewport.Y * 1.45 then
         return nil
     end
 
@@ -758,12 +787,10 @@ local function GetCharacterBounds(character, camera, root)
     local minX, minY = math.huge, math.huge
     local maxX, maxY = -math.huge, -math.huge
     local frontCount = 0
-    local cornerCount = 0
 
     for x = -1, 1, 2 do
         for y = -1, 1, 2 do
             for z = -1, 1, 2 do
-                cornerCount += 1
                 local worldPoint = boxCFrame:PointToWorldSpace(Vector3.new(
                     boxSize.X * x / 2,
                     boxSize.Y * y / 2,
@@ -771,36 +798,23 @@ local function GetCharacterBounds(character, camera, root)
                 ))
 
                 local screenPoint = camera:WorldToViewportPoint(worldPoint)
-                -- All eight corners must be in front. Partial projection near
-                -- the camera plane was the main cause of flickering/giant boxes.
-                if screenPoint.Z <= 0.1 then
-                    return nil
+                if screenPoint.Z > 0.1 then
+                    frontCount += 1
+                    minX = math.min(minX, screenPoint.X)
+                    minY = math.min(minY, screenPoint.Y)
+                    maxX = math.max(maxX, screenPoint.X)
+                    maxY = math.max(maxY, screenPoint.Y)
                 end
-
-                frontCount += 1
-                minX = math.min(minX, screenPoint.X)
-                minY = math.min(minY, screenPoint.Y)
-                maxX = math.max(maxX, screenPoint.X)
-                maxY = math.max(maxY, screenPoint.Y)
             end
         end
     end
 
-    if frontCount ~= cornerCount then
+    -- Require enough valid corners to form a stable rectangle.
+    if frontCount < 4 then
         return nil
     end
 
     if maxX < 0 or maxY < 0 or minX > viewport.X or minY > viewport.Y then
-        return nil
-    end
-
-    local width = maxX - minX
-    local height = maxY - minY
-
-    -- Sanity limits prevent a single bad projection from covering the screen.
-    if width < 3 or height < 5
-        or width > viewport.X * 0.85
-        or height > viewport.Y * 0.95 then
         return nil
     end
 
@@ -809,10 +823,12 @@ local function GetCharacterBounds(character, camera, root)
     maxX = math.clamp(maxX, 0, viewport.X)
     maxY = math.clamp(maxY, 0, viewport.Y)
 
-    width = maxX - minX
-    height = maxY - minY
+    local width = maxX - minX
+    local height = maxY - minY
 
-    if width < 3 or height < 5 then
+    if width < 3 or height < 5
+        or width > viewport.X * 0.85
+        or height > viewport.Y * 0.95 then
         return nil
     end
 
@@ -826,6 +842,8 @@ local function HidePlayerESPData(data)
     if data.Holder and data.Holder.Parent then
         data.Holder.Visible = false
     end
+    data.LastBounds = nil
+    data.LastValidAt = 0
     if data.Info and data.Info.Parent then
         data.Info.Visible = false
         data.Info.Text = ""
@@ -835,7 +853,7 @@ end
 
 -- All ESP elements use the same purple accent; text has no dark backing plate.
 local function GetRoleESPColor(_player, _role)
-    return COLORS.Bright
+    return State.ESPColor or COLORS.Bright
 end
 
 local function UpdatePlayerESP()
@@ -895,6 +913,12 @@ local function UpdatePlayerESP()
                 return
             end
 
+            local distanceFromCamera = (camera.CFrame.Position - root.Position).Magnitude
+            if distanceFromCamera > (CONFIG.ESPMaxDistance or 2500) then
+                HidePlayerESPData(data)
+                return
+            end
+
             local roleData = State.RoleCache[player]
             local roleName = roleData and roleData.Role or "INOCENTE"
 
@@ -905,6 +929,18 @@ local function UpdatePlayerESP()
             end
 
             local edgeColor = GetRoleESPColor(player, roleName)
+
+            -- Smooth small camera/animation jitter while keeping the ESP responsive.
+            local now = os.clock()
+            if data.LastBounds then
+                local smooth = 0.62
+                x = data.LastBounds.X + (x - data.LastBounds.X) * smooth
+                y = data.LastBounds.Y + (y - data.LastBounds.Y) * smooth
+                width = data.LastBounds.W + (width - data.LastBounds.W) * smooth
+                height = data.LastBounds.H + (height - data.LastBounds.H) * smooth
+            end
+            data.LastBounds = {X = x, Y = y, W = width, H = height}
+            data.LastValidAt = now
 
             if boxOn then
                 local holder = data.Holder
@@ -934,8 +970,7 @@ local function UpdatePlayerESP()
                 table.insert(lines, player.DisplayName)
             end
             if State.Features.espDistance then
-                local distance = (camera.CFrame.Position - root.Position).Magnitude
-                table.insert(lines, string.format("%d studs", math.floor(distance)))
+                table.insert(lines, string.format("%d studs", math.floor(distanceFromCamera)))
             end
             if State.Features.espHealth then
                 table.insert(lines, string.format(
@@ -956,7 +991,7 @@ local function UpdatePlayerESP()
                 )
                 data.Info.Visible = true
 
-                data.Info.TextColor3 = COLORS.Bright
+                data.Info.TextColor3 = State.ESPColor or COLORS.Bright
                 data.Info.BackgroundTransparency = 1
             else
                 data.Info.Visible = false
@@ -1056,6 +1091,18 @@ end
 local function FindRoleTool(player)
     if not player then
         return nil, nil
+    end
+
+    -- Prefer replicated player/character role attributes when the experience exposes them.
+    -- This makes the role label work even when the player keeps their tool hidden server-side.
+    for _, attributeName in ipairs(ROLE_ATTRIBUTE_NAMES) do
+        local role = NormalizeRole(player:GetAttribute(attributeName))
+        if not role and player.Character then
+            role = NormalizeRole(player.Character:GetAttribute(attributeName))
+        end
+        if role then
+            return role, player
+        end
     end
 
     local character = player.Character
@@ -1621,6 +1668,67 @@ local function ApplyTrail(enabled)
     return true
 end
 
+local function RestoreLocalTransparency()
+    if State.LocalInvisibleConnection then
+        State.LocalInvisibleConnection:Disconnect()
+        State.LocalInvisibleConnection = nil
+    end
+
+    for object, original in pairs(State.LocalTransparencyOriginal) do
+        if object and object.Parent then
+            pcall(function()
+                if object:IsA("BasePart") then
+                    object.LocalTransparencyModifier = original
+                elseif object:IsA("Decal") or object:IsA("Texture") then
+                    object.Transparency = original
+                end
+            end)
+        end
+    end
+    table.clear(State.LocalTransparencyOriginal)
+end
+
+local SetLocalInvisibility
+
+SetLocalInvisibility = function(enabled)
+    local character = LocalPlayer.Character
+    if not character or not character.Parent then
+        return false
+    end
+
+    RestoreLocalTransparency()
+
+    if not enabled then
+        return true
+    end
+
+    local function ApplyToObject(object)
+        if object:IsA("BasePart") then
+            if State.LocalTransparencyOriginal[object] == nil then
+                State.LocalTransparencyOriginal[object] = object.LocalTransparencyModifier
+            end
+            object.LocalTransparencyModifier = 1
+        elseif object:IsA("Decal") or object:IsA("Texture") then
+            if State.LocalTransparencyOriginal[object] == nil then
+                State.LocalTransparencyOriginal[object] = object.Transparency
+            end
+            object.Transparency = 1
+        end
+    end
+
+    for _, object in ipairs(character:GetDescendants()) do
+        ApplyToObject(object)
+    end
+
+    State.LocalInvisibleConnection = character.DescendantAdded:Connect(function(object)
+        if State.Running and State.Features.localInvisible then
+            ApplyToObject(object)
+        end
+    end)
+
+    return true
+end
+
 local function TeleportToSpawn()
     if not State.IsAdmin then
         return false
@@ -1805,6 +1913,9 @@ end
 --============================================================
 
 local function RefreshCharacter(character)
+    if SetLocalInvisibility then
+        pcall(function() SetLocalInvisibility(false) end)
+    end
     State.Character = character
     State.Humanoid = nil
     State.Root = nil
@@ -1847,6 +1958,9 @@ local function RefreshCharacter(character)
     end
     if State.Features.godmode then
         ApplyGodmode(true)
+    end
+    if State.Features.localInvisible and SetLocalInvisibility then
+        SetLocalInvisibility(true)
     end
 end
 
@@ -1939,6 +2053,15 @@ local function RegisterPlayer(player)
                 ScheduleRoleCheck(player)
             end
         )
+        if player.Character then
+            ConnectPlayer(
+                player,
+                player.Character:GetAttributeChangedSignal(attributeName),
+                function()
+                    ScheduleRoleCheck(player)
+                end
+            )
+        end
     end
 
     ConnectPlayer(
@@ -2406,6 +2529,22 @@ UtilityHUDText.ZIndex = 701
 State.UtilityHUD = UtilityHUD
 State.UtilityHUDText = UtilityHUDText
 
+-- Client-only module bus. Other sections of this LocalScript can request
+-- a refresh without coupling themselves to each other's local functions.
+local UpdateUtilityHUD
+
+ClientModuleBus.Event:Connect(function(action)
+    if action == "REFRESH_ESP" then
+        UpdatePlayerESP()
+    elseif action == "SCAN_ROLES" then
+        ScanRoles()
+    elseif action == "UPDATE_UTILITY_HUD" then
+        if UpdateUtilityHUD then
+            UpdateUtilityHUD(0)
+        end
+    end
+end)
+
 local function FormatDuration(seconds)
     seconds = math.max(0, math.floor(seconds))
     local hours = math.floor(seconds / 3600)
@@ -2417,7 +2556,7 @@ local function FormatDuration(seconds)
     return string.format("%02d:%02d", minutes, secs)
 end
 
-local function UpdateUtilityHUD(fpsValue)
+UpdateUtilityHUD = function(fpsValue)
     local features = State.Features
     local lines = {}
 
@@ -2622,6 +2761,8 @@ local function SetFeature(id, enabled)
             if not ApplyGodmode(enabled) then return false end
         elseif id == "trail" then
             if not ApplyTrail(enabled) then return false end
+        elseif id == "localInvisible" then
+            if not SetLocalInvisibility(enabled) then return false end
         elseif id == "roleAlert" then
             if not enabled then
                 RoleAlertFrame.Visible = false
@@ -2999,6 +3140,100 @@ local function CreateMain()
     CreateToggleRow(visual, {Id = "espThroughWalls", Name = "ESP THROUGH WALLS", Description = "Visão através de paredes para teste administrativo", Level = 40})
     CreateToggleRow(visual, {Id = "espOnlyKiller", Name = "SOMENTE ASSASSINO", Description = "Exibe apenas jogadores identificados como Killer", Level = 10})
 
+    -- ESP STYLE / COLOR CONTROLS.
+    CreateSectionLabel(visual, "ESP STYLE PREVIEW")
+
+    local espPreview = New("Frame", {
+        Size = UDim2.new(1, -8, 0, 112),
+        BackgroundColor3 = Color3.fromRGB(0, 0, 0),
+        BorderSizePixel = 0,
+    }, visual)
+    Corner(espPreview, 7)
+    Stroke(espPreview, COLORS.DeepPurple, 1)
+
+    local previewTitle = Label(
+        espPreview,
+        "PLAYER_NAME  |  ASSASSINO",
+        UDim2.fromOffset(190, 18),
+        UDim2.fromOffset(12, 7),
+        Enum.Font.Bodoni,
+        COLORS.White
+    )
+    previewTitle.TextSize = 12
+
+    local previewBox = New("Frame", {
+        Size = UDim2.fromOffset(58, 72),
+        Position = UDim2.fromOffset(16, 30),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+    }, espPreview)
+
+    local previewEdges = {}
+    for i = 1, 4 do
+        previewEdges[i] = New("Frame", {
+            BackgroundColor3 = State.ESPColor,
+            BorderSizePixel = 0,
+        }, previewBox)
+    end
+
+    previewEdges[1].Position = UDim2.fromOffset(0, 0)
+    previewEdges[1].Size = UDim2.new(1, 0, 0, 2)
+    previewEdges[2].Position = UDim2.new(0, 0, 1, -2)
+    previewEdges[2].Size = UDim2.new(1, 0, 0, 2)
+    previewEdges[3].Position = UDim2.fromOffset(0, 0)
+    previewEdges[3].Size = UDim2.new(0, 2, 1, 0)
+    previewEdges[4].Position = UDim2.new(1, -2, 0, 0)
+    previewEdges[4].Size = UDim2.new(0, 2, 1, 0)
+
+    local previewInfo = Label(
+        espPreview,
+        "HP 100/100\nDIST 18 STUDS",
+        UDim2.fromOffset(145, 43),
+        UDim2.fromOffset(88, 42),
+        Enum.Font.Bodoni,
+        COLORS.White
+    )
+    previewInfo.TextSize = 11
+    previewInfo.TextYAlignment = Enum.TextYAlignment.Top
+
+    local espColorButton
+    espColorButton = CreateActionButton(
+        visual,
+        "ESP COLOR: " .. State.ESPColorName,
+        function()
+            State.ESPColorIndex = (State.ESPColorIndex % #ESP_COLOR_PRESETS) + 1
+            local preset = ESP_COLOR_PRESETS[State.ESPColorIndex]
+            State.ESPColorName = preset.Name
+            State.ESPColor = preset.Color
+            espColorButton.Text = "ESP COLOR: " .. State.ESPColorName
+
+            for _, edge in ipairs(previewEdges) do
+                edge.BackgroundColor3 = State.ESPColor
+            end
+            previewTitle.TextColor3 = State.ESPColor
+            previewInfo.TextColor3 = State.ESPColor
+
+            for _, data in pairs(State.PlayerESP) do
+                if data.Edges then
+                    for _, edge in ipairs(data.Edges) do
+                        edge.BackgroundColor3 = State.ESPColor
+                    end
+                end
+                if data.Info then
+                    data.Info.TextColor3 = State.ESPColor
+                end
+            end
+            UpdatePlayerESP()
+            Notify("ESP COLOR: " .. State.ESPColorName)
+        end
+    )
+
+    -- A simple showcase frame is only a visual preview; it does not affect players.
+    CreateSectionLabel(visual, "ESP RANGE")
+    CreateValueControl(visual, "DISTÂNCIA MÁXIMA", CONFIG.ESPMaxDistance or 2500, 100, 10000, 100, function(value)
+        CONFIG.ESPMaxDistance = value
+    end)
+
     -- MOVIMENTO.
     local movement = pages.MOVIMENTO
     CreateSectionLabel(movement, "MOVEMENT")
@@ -3014,6 +3249,7 @@ local function CreateMain()
     CreateToggleRow(movement, {Id = "noclip", Name = "INTANGIBILIDADE / NOCLIP", Description = "Desativa colisões localmente; não bloqueia dano do servidor", Level = 40})
     CreateToggleRow(movement, {Id = "godmode", Name = "GODMODE LOCAL", Description = "Teste visual; servidor pode sobrescrever", Level = 50})
     CreateToggleRow(movement, {Id = "trail", Name = "TRILHA ROXA", Description = "Efeito cosmético no personagem", Level = 10})
+    CreateToggleRow(movement, {Id = "localInvisible", Name = "INVISIBILIDADE LOCAL", Description = "Oculta seu personagem somente na sua tela", Level = 10})
     CreateActionButton(movement, "TELEPORTAR PARA SPAWN", function()
         if TeleportToSpawn() then Notify("TELEPORTADO PARA O SPAWN") else Notify("SPAWN NÃO ENCONTRADO") end
     end)
@@ -3049,7 +3285,7 @@ local function CreateMain()
     end
 
     CreateActionButton(utilities, "ATUALIZAR HUD AGORA", function()
-        UpdateUtilityHUD(0)
+        ClientModuleBus:Fire("UPDATE_UTILITY_HUD")
         Notify("HUD ATUALIZADO")
     end)
 
@@ -3120,7 +3356,7 @@ local function CreateMain()
         for _, data in pairs(State.PlayerESP) do
             HidePlayerESPData(data)
         end
-        UpdatePlayerESP()
+        ClientModuleBus:Fire("REFRESH_ESP")
         Notify("ESP ATUALIZADA")
     end)
     CreateActionButton(settings, "RESTAURAR FOV DA CÂMERA", function()
@@ -3665,6 +3901,9 @@ local function Shutdown()
     end
 
     ApplyTrail(false)
+    if SetLocalInvisibility then
+        pcall(function() SetLocalInvisibility(false) end)
+    end
 
     if State.Humanoid and State.Humanoid.Parent and State.OriginalMaxHealth then
         State.Humanoid.MaxHealth = State.OriginalMaxHealth
