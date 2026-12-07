@@ -1,6 +1,6 @@
 --[[
 ============================================================
-              COSMIC DEMON V1 BETA - BLACK STAR (AIM TOGGLE + ESP FIX)
+              COSMIC DEMON V1 BETA - BLACK STAR (RGB ROLES + CAMERA LOCK FIX)
                     SINGLE LOCALSCRIPT
 ============================================================
 Place: StarterPlayer > StarterPlayerScripts
@@ -64,7 +64,7 @@ local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
 local CONFIG = {
     Name = "COSMIC DEMON",
-    Version = "V1 BETA BLACK STAR - AIM TOGGLE + ESP STABILITY FIX",
+    Version = "V1 BETA BLACK STAR - RGB ROLES + CAMERA LOCK FIX",
 
     -- Accepts the supplied PlaceId or UniverseId.
     AllowedExperienceId = 142823291,
@@ -91,7 +91,7 @@ local CONFIG = {
 
     DefaultFOVCircle = 220,
     AimRadius = 190,
-    AimSmoothness = 0.18,
+    AimSmoothness = 0.035,
     AimAcquireInterval = 0.12,
 
     RoleRoundSeconds = 142, -- 2 minutes 22 seconds if no round attributes are published
@@ -141,6 +141,8 @@ local COLORS = {
     DarkGray = Color3.fromRGB(65, 55, 61),
     Green = Color3.fromRGB(65, 205, 135),
     Gold = Color3.fromRGB(235, 184, 83),
+    SheriffBlue = Color3.fromRGB(45, 145, 255),
+    InnocentBlack = Color3.fromRGB(0, 0, 0),
 }
 
 --============================================================
@@ -697,7 +699,22 @@ local function HidePlayerESPData(data)
     if data.Info and data.Info.Parent then
         data.Info.Visible = false
         data.Info.Text = ""
+        data.Info.BackgroundTransparency = 1
     end
+end
+
+-- ASSASSINO: RGB animado; SHERIFF: azul; INOCENTE: preto.
+-- O texto permanece claro para continuar legível sobre mapas escuros.
+local function GetRoleESPColor(player, role)
+    if role == "ASSASSINO" then
+        local userOffset = ((player.UserId % 997) / 997)
+        local hue = (os.clock() * 0.22 + userOffset) % 1
+        return Color3.fromHSV(hue, 0.95, 1)
+    elseif role == "SHERIFF" then
+        return COLORS.SheriffBlue
+    end
+
+    return COLORS.InnocentBlack
 end
 
 local function UpdatePlayerESP()
@@ -758,12 +775,8 @@ local function UpdatePlayerESP()
             end
 
             local roleData = State.RoleCache[player]
-            local edgeColor = COLORS.Bright
-            if roleData and roleData.Role == "SHERIFF" then
-                edgeColor = COLORS.Gold
-            elseif roleData and roleData.Role == "ASSASSINO" then
-                edgeColor = COLORS.Bright
-            end
+            local roleName = roleData and roleData.Role or "INOCENTE"
+            local edgeColor = GetRoleESPColor(player, roleName)
 
             if boxOn then
                 local holder = data.Holder
@@ -803,8 +816,8 @@ local function UpdatePlayerESP()
                     math.floor(humanoid.MaxHealth)
                 ))
             end
-            if State.Features.espRole and roleData then
-                table.insert(lines, roleData.Role)
+            if State.Features.espRole then
+                table.insert(lines, roleName)
             end
 
             if textOn and #lines > 0 then
@@ -814,16 +827,24 @@ local function UpdatePlayerESP()
                     math.max(0, y - 23)
                 )
                 data.Info.Visible = true
-                if roleData and roleData.Role == "SHERIFF" then
-                    data.Info.TextColor3 = COLORS.Gold
-                elseif roleData and roleData.Role == "ASSASSINO" then
-                    data.Info.TextColor3 = COLORS.Bright
+
+                if roleName == "ASSASSINO" then
+                    data.Info.TextColor3 = GetRoleESPColor(player, roleName)
+                    data.Info.BackgroundColor3 = COLORS.Panel
+                    data.Info.BackgroundTransparency = 0.18
+                elseif roleName == "SHERIFF" then
+                    data.Info.TextColor3 = COLORS.SheriffBlue
+                    data.Info.BackgroundColor3 = COLORS.Panel
+                    data.Info.BackgroundTransparency = 0.18
                 else
                     data.Info.TextColor3 = COLORS.White
+                    data.Info.BackgroundColor3 = COLORS.InnocentBlack
+                    data.Info.BackgroundTransparency = 0.12
                 end
             else
                 data.Info.Visible = false
                 data.Info.Text = ""
+                data.Info.BackgroundTransparency = 1
             end
         end)
 
@@ -1014,7 +1035,13 @@ local function ShowRoleAlert(player, role)
     frame.BackgroundTransparency = 1
 
     if State.RoleAlertStroke then
-        State.RoleAlertStroke.Color = COLORS.Bright
+        if role == "SHERIFF" then
+            State.RoleAlertStroke.Color = COLORS.SheriffBlue
+        elseif role == "ASSASSINO" then
+            State.RoleAlertStroke.Color = GetRoleESPColor(player, role)
+        else
+            State.RoleAlertStroke.Color = COLORS.Bright
+        end
     end
 
     Tween(frame, 0.16, { BackgroundTransparency = 0.03 })
@@ -1944,7 +1971,7 @@ State.RoleAlertSlots.ASSASSINO = CreateRoleSlot(
 State.RoleAlertSlots.SHERIFF = CreateRoleSlot(
     "SHERIFF",
     229,
-    COLORS.Gold
+    COLORS.SheriffBlue
 )
 
 State.RoleAlertFrame = RoleAlertFrame
@@ -2651,10 +2678,8 @@ Connect(UserInputService.InputBegan, function(input, processed)
         return
     end
 
-    if processed then
-        return
-    end
-
+    -- M2 toggle is handled before gameProcessed so Shift Lock and the
+    -- default Roblox camera do not swallow the activation click.
     if input.UserInputType == Enum.UserInputType.MouseButton2
         and State.Features.aimAssist and State.IsAdmin then
 
@@ -2672,6 +2697,10 @@ Connect(UserInputService.InputBegan, function(input, processed)
                 or "AIMBOT ATIVO: PROCURANDO ALVO")
         end
 
+        return
+    end
+
+    if processed then
         return
     end
 
@@ -2710,9 +2739,8 @@ Connect(RunService.RenderStepped, function(deltaTime)
         end
     end
 
-    -- Aim assist remains active after one M2 click and stops on the next M2 click.
-    -- CameraType is never changed, so Shift Lock remains compatible.
-    UpdateAimAssist(deltaTime)
+    -- Aim assist is bound separately after Roblox's camera update below.
+    -- This avoids the default camera overwriting the lock each frame.
 
     -- Smooth fly direction.
     if movementAccumulator >= CONFIG.MovementUpdateRate then
@@ -2766,6 +2794,23 @@ Connect(RunService.RenderStepped, function(deltaTime)
     end
 end)
 
+-- Run after Roblox's camera controller. This keeps the selected character
+-- centered without changing CameraType, so Shift Lock remains available.
+local AIM_RENDER_BINDING = "CosmicDemonAimLock_" .. tostring(LocalPlayer.UserId)
+
+pcall(function()
+    RunService:UnbindFromRenderStep(AIM_RENDER_BINDING)
+    RunService:BindToRenderStep(
+        AIM_RENDER_BINDING,
+        Enum.RenderPriority.Camera.Value + 1,
+        function(deltaTime)
+            if State.Running then
+                UpdateAimAssist(deltaTime)
+            end
+        end
+    )
+end)
+
 --============================================================
 -- 23. SHUTDOWN / RESTORE
 --============================================================
@@ -2777,6 +2822,11 @@ local function Shutdown()
     State.AimToggled = false
     State.CurrentAimTarget = nil
     State.LastAimAcquire = 0
+
+    pcall(function()
+        RunService:UnbindFromRenderStep(AIM_RENDER_BINDING)
+    end)
+
     StopFly()
     if State.NoclipConnection then
         State.NoclipConnection:Disconnect()
