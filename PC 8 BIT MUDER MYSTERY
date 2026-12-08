@@ -26,7 +26,7 @@ Included:
 - Local speed, fly, adjustable fly speed, event-driven noclip and spawn teleport
 - Local test godmode (server may override it)
 - Hide other PlayerGui ScreenGuis and supported CoreGui elements
-- 50 demonstrative keys without expiry (three ability tiers) and 50 normal full-access keys (1 / 7 / 30 days / lifetime), plus MASTER
+- Local demo keys: 1 / 7 / 30 days / lifetime, with a client-side expiry timer
 - 25 extra controls: aim options, local tool activation helper, CoreGui toggles and diagnostics
 - Local invisibility effect (only this client sees the transparency change)
 - Local BindableEvent module bus for coordinating features inside this LocalScript
@@ -50,7 +50,7 @@ LIMITATIONS:
 - Auto Farm uses local character PivotTo and Tool:Activate; server movement/damage validation may reject either action.
 - Automatic role chat requires the TextChatService RBXGeneral (or another TextChannel) to be available.
 - Local keys are demonstrative, stored only in client memory, and are not secure licenses.
-  The 1 / 7 / 30-day countdown runs locally while this client session is active; demonstrative and lifetime keys have no countdown. Leaving resets the local demo state.
+  Their countdown runs locally while this client session is active; leaving resets the local demo state.
 - No tracer is implemented.
 - GHOST loads animation 80315862997135 with an explicit loading check; missing permission or rig mismatch is reported and the toggle resets cleanly.
 ============================================================
@@ -189,7 +189,6 @@ local State = {
     Licensed = false,
     LicensePoints = 0,
     LicenseType = "NONE",
-    LicenseFullAccess = false,
     Expiration = nil,
     UsedKeys = {},
 
@@ -365,100 +364,58 @@ local State = {
 }
 
 --============================================================
--- 05. SISTEMA DE KEYS: 50 DEMONSTRATIVAS + 50 COMPLETAS
+-- 05. LOCAL DEMO LICENSES
 --============================================================
 
 local KEY_DATABASE = {}
 
-local DEMONSTRATIVE_KEYS = {
-    "KBDEMO-ODLF-I5M8", "KBDEMO-44RT-BN6N", "KBDEMO-1IK5-6W6N",
-    "KBDEMO-DG4A-CB23", "KBDEMO-AURR-J8SD", "KBDEMO-71ID-65D5",
-    "KBDEMO-PN2T-0R3F", "KBDEMO-DPDV-QMCR", "KBDEMO-ZWEH-Z4RY",
-    "KBDEMO-OKFZ-NBQ0", "KBDEMO-O1N5-3XOL", "KBDEMO-62YH-U8G8",
-    "KBDEMO-FEB2-C0ZT", "KBDEMO-5ISM-NBV2", "KBDEMO-T17M-084X",
-    "KBDEMO-41IK-OX0C", "KBDEMO-OJEB-3YBB", "KBDEMO-BUYC-H8CE",
-    "KBDEMO-1JKV-L0AM", "KBDEMO-K5H1-9L10", "KBDEMO-A58B-1NYV",
-    "KBDEMO-VCJM-92RL", "KBDEMO-T5UZ-F2GW", "KBDEMO-E003-V4J3",
-    "KBDEMO-A1VR-6LYY", "KBDEMO-JT8H-Z38U", "KBDEMO-2UVN-MYAT",
-    "KBDEMO-ASVK-A85E", "KBDEMO-TEEJ-MSBA", "KBDEMO-4RSM-NY25",
-    "KBDEMO-6XL9-ZC78", "KBDEMO-L93J-ZQ4D", "KBDEMO-1J9O-HCNM",
-    "KBDEMO-00XH-3BIX", "KBDEMO-VNAM-7QPN", "KBDEMO-DTW5-1S3E",
-    "KBDEMO-YZHW-95D0", "KBDEMO-MHWR-RDUV", "KBDEMO-VSM3-FUSK",
-    "KBDEMO-3J0E-HBJT", "KBDEMO-D0UK-FQJ9", "KBDEMO-3CUL-NEDJ",
-    "KBDEMO-2K5K-8C0S", "KBDEMO-E3L4-PIF6", "KBDEMO-YZAP-941B",
-    "KBDEMO-IPW3-25JK", "KBDEMO-4BM0-M3SX", "KBDEMO-5BKJ-2SJJ",
-    "KBDEMO-ZYH9-QBFD", "KBDEMO-6LNI-OUZ4",
-}
-
 local ONE_DAY_KEYS = {
-    "KB1D-F7L0-2TXK", "KB1D-MFME-ONEU", "KB1D-47LX-ZJ6F",
-    "KB1D-HZ5N-S48Y", "KB1D-7U2C-3O8S", "KB1D-2F13-J169",
-    "KB1D-DPHF-7YUW", "KB1D-R11E-DHCG", "KB1D-F6W6-TZUD",
-    "KB1D-T8MY-74DF", "KB1D-K57T-ASBH", "KB1D-BMXJ-5NGQ",
-    "KB1D-24U0-GMVB", "KB1D-G433-W66H", "KB1D-MVIQ-5MK6",
+    "KB1D-7M4Q-X9PA", "KB1D-2K8R-L5TN", "KB1D-9W3F-B6CZ",
+    "KB1D-4P7N-H2YD", "KB1D-8A5X-Q3MK", "KB1D-6T2B-J9RW",
+    "KB1D-3C7L-P4VF", "KB1D-5N9D-K2XA", "KB1D-1R6M-Z8QB",
+    "KB1D-7F3P-W5HC", "KB1D-2X8K-N4JD", "KB1D-9B5T-M3QW",
+    "KB1D-4H7C-A6PY", "KB1D-8Q2N-R5KF", "KB1D-6J9W-C3LA",
+    "KB1D-3M5X-T7PB", "KB1D-5K4R-Y8ND", "KB1D-1P7A-F6CQ",
+    "KB1D-7D2H-X9MW", "KB1D-2V8B-L4TN", "KB1D-9C3Q-P5RA",
+    "KB1D-4W6K-J2XF", "KB1D-8N1M-B7TY", "KB1D-6A5P-Q3RC",
+    "KB1D-3T9F-H4VK",
 }
 
 local SEVEN_DAY_KEYS = {
-    "KB7D-CT20-HU2S", "KB7D-KVMI-ZXZ3", "KB7D-DALO-06U5",
-    "KB7D-ECJ3-ULJA", "KB7D-42QO-LF3B", "KB7D-WNY6-JBUG",
-    "KB7D-WPVJ-A5ZZ", "KB7D-N49H-PEPZ", "KB7D-PUA0-HYTJ",
-    "KB7D-C4BP-3K1J", "KB7D-WZOP-FEE7", "KB7D-KLN4-WLVZ",
-    "KB7D-SAUF-W4YB", "KB7D-751F-E305", "KB7D-4N3T-3PC4",
+    "KB7D-X8M4-Q2PA", "KB7D-K5R9-T3WN", "KB7D-B7F2-L6YC",
+    "KB7D-P4N8-H1QD", "KB7D-W3A6-Z9MK", "KB7D-C2T7-R5VX",
+    "KB7D-J9Q4-M6PB", "KB7D-F1K8-Y3ND", "KB7D-A6W2-P9TC",
+    "KB7D-N5X7-B4RQ",
 }
 
 local THIRTY_DAY_KEYS = {
-    "KB30D-KXA5-JWAE", "KB30D-11IY-UPDO", "KB30D-A5QF-N2E6",
-    "KB30D-LQLT-CN65", "KB30D-F8NU-B1X3", "KB30D-F8QV-DMLX",
-    "KB30D-G8JA-YLUP", "KB30D-HATA-I9DC", "KB30D-Q3Q7-17NJ",
-    "KB30D-KV1B-JK3E",
+    "KB30D-7Q4M-X9PA", "KB30D-2R8K-L5TN", "KB30D-9F3W-B6CZ",
+    "KB30D-4N7P-H2YD", "KB30D-8X5A-Q3MK", "KB30D-6B2T-J9RW",
+    "KB30D-3L7C-P4VF", "KB30D-5D9N-K2XA", "KB30D-1M6R-Z8QB",
+    "KB30D-7P3F-W5HC",
 }
 
 local LIFETIME_KEYS = {
-    "KBLIFE-2KFG-QL6M", "KBLIFE-NBFJ-1ABS", "KBLIFE-6BYF-EQYB",
-    "KBLIFE-EX9S-QG22", "KBLIFE-XNK5-Z0LQ", "KBLIFE-NXW0-9AER",
-    "KBLIFE-NG7I-40RC", "KBLIFE-AB4J-A4TE", "KBLIFE-NT5C-7F6L",
-    "KBLIFE-75S2-WS9M",
+    "KBLIFE-X7M4-Q9PA", "KBLIFE-K2R8-L5TN", "KBLIFE-B9F3-W6CZ",
+    "KBLIFE-P4N7-H2YD", "KBLIFE-Z8X5-A3MK",
 }
 
 local MASTER_KEY = "999KEY999"
 
-local function RegisterKeys(keys, duration, points, category, fullAccess)
+local function RegisterKeys(keys, duration, points, category)
     for _, key in ipairs(keys) do
         KEY_DATABASE[key] = {
             Duration = duration,
             Points = points,
             Category = category,
-            FullAccess = fullAccess == true,
         }
     end
 end
 
--- Demonstrativas: sem prazo de validade, com níveis de habilidades.
-RegisterKeys(DEMONSTRATIVE_KEYS, nil, 10, "DEMONSTRATIVA - NÍVEL 1", false)
--- Distribuição de permissões para as 50 demonstrativas:
--- 20 keys nível 1, 20 nível 2 e 10 nível 3.
--- O nível demonstrativo máximo é 40: a habilidade de nível 50 fica
--- exclusiva das keys normais e da MASTER.
-for index, key in ipairs(DEMONSTRATIVE_KEYS) do
-    local data = KEY_DATABASE[key]
-    if index <= 20 then
-        data.Points = 10
-    elseif index <= 40 then
-        data.Points = 25
-        data.Category = "DEMONSTRATIVA - NÍVEL 2"
-    else
-        data.Points = 40
-        data.Category = "DEMONSTRATIVA - NÍVEL 3"
-    end
-end
-
--- Keys normais: todas as habilidades liberadas; apenas o prazo varia.
-RegisterKeys(ONE_DAY_KEYS, 86400, 999, "1 DIA", true)
-RegisterKeys(SEVEN_DAY_KEYS, 604800, 999, "7 DIAS", true)
-RegisterKeys(THIRTY_DAY_KEYS, 2592000, 999, "30 DIAS", true)
-RegisterKeys(LIFETIME_KEYS, nil, 999, "VITALÍCIA", true)
-
--- MASTER também libera tudo e não expira.
+RegisterKeys(ONE_DAY_KEYS, 86400, 10, "1 DIA")
+RegisterKeys(SEVEN_DAY_KEYS, 604800, 25, "7 DIAS")
+RegisterKeys(THIRTY_DAY_KEYS, 2592000, 40, "30 DIAS")
+RegisterKeys(LIFETIME_KEYS, nil, 50, "VITALÍCIA")
 
 --============================================================
 -- 06. UTILITIES
@@ -562,9 +519,7 @@ local function Label(parent, text, size, position, font, color)
 end
 
 local function IsUnlocked(level)
-    return State.Licensed and (
-        State.LicenseFullAccess or State.LicensePoints >= level
-    )
+    return State.Licensed and State.LicensePoints >= level
 end
 
 --============================================================
@@ -4254,7 +4209,6 @@ local function CreateLicenseScreen()
 
         local key = string.upper(string.gsub(input.Text, "%s+", ""))
         local points, duration, category
-        local fullAccess = false
 
         if key == MASTER_KEY then
             if State.UsedKeys[key] then
@@ -4262,8 +4216,7 @@ local function CreateLicenseScreen()
                 activating = false
                 return
             end
-            points, category = 999, "MASTER"
-            fullAccess = true
+            points, category = 50, "MASTER"
         else
             local data = KEY_DATABASE[key]
             if not data then
@@ -4279,13 +4232,11 @@ local function CreateLicenseScreen()
             points = data.Points
             duration = data.Duration
             category = data.Category
-            fullAccess = data.FullAccess == true
         end
 
         State.UsedKeys[key] = true
         State.LicensePoints = points
         State.LicenseType = category
-        State.LicenseFullAccess = fullAccess
         -- Client-local countdown. It is not stored in a DataStore and resets if the client leaves.
         State.Expiration = duration and (os.time() + duration) or nil
         State.Licensed = true
@@ -4296,9 +4247,6 @@ local function CreateLicenseScreen()
 
         CreateMain()
         CreateFloatingButton()
-        if State.LicenseLabel and State.LicenseLabel.Parent then
-            State.LicenseLabel.Text = category
-        end
 
         -- First round-role scan immediately after the UI exists.
         task.defer(ScanRoles)
