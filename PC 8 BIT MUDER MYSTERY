@@ -26,7 +26,7 @@ Included:
 - Local speed, fly, adjustable fly speed, event-driven noclip and spawn teleport
 - Local test godmode (server may override it)
 - Hide other PlayerGui ScreenGuis and supported CoreGui elements
-- Local demo keys: 1 / 7 / 30 days / lifetime, with a client-side expiry timer
+- 100 local demo keys: 50 limited trials (15 min) + 49 full-access timed/lifetime keys + 1 master key
 - 25 extra controls: aim options, local tool activation helper, CoreGui toggles and diagnostics
 - Local invisibility effect (only this client sees the transparency change)
 - Local BindableEvent module bus for coordinating features inside this LocalScript
@@ -50,7 +50,7 @@ LIMITATIONS:
 - Auto Farm uses local character PivotTo and Tool:Activate; server movement/damage validation may reject either action.
 - Automatic role chat requires the TextChatService RBXGeneral (or another TextChannel) to be available.
 - Local keys are demonstrative, stored only in client memory, and are not secure licenses.
-  Their countdown runs locally while this client session is active; leaving resets the local demo state.
+  Trial keys expire after 15 minutes and unlock level 10 only. All 1-day, 7-day, 30-day and lifetime keys unlock level 50. Their countdown runs locally while this client session is active; leaving resets the local demo state.
 - No tracer is implemented.
 - GHOST loads animation 80315862997135 with an explicit loading check; missing permission or rig mismatch is reported and the toggle resets cleanly.
 ============================================================
@@ -364,43 +364,85 @@ local State = {
 }
 
 --============================================================
--- 05. LOCAL DEMO LICENSES
+-- 05. LOCAL DEMO LICENSES — 100 KEYS (PC)
 --============================================================
+-- 50 TRIAL keys: 15 minutes, access level 10 only.
+-- 49 regular keys: full access level 50, separated by expiration.
+-- 1 MASTER key: full access, no expiration.
+-- Total: exactly 100 accepted keys, including MASTER_KEY.
+-- NOTE: This is client-side demo validation, not secure authentication.
 
 local KEY_DATABASE = {}
 
+local TRIAL_KEYS = {
+    "TRIAL-K6T5-MQ29-DNYW", "TRIAL-2L85-QLPS-XP85",
+    "TRIAL-N73W-QECC-EPQY", "TRIAL-4E7J-PPQY-WAUP",
+    "TRIAL-ZTG7-9DJJ-GQZ5", "TRIAL-U2MB-ZNU9-DHFX",
+    "TRIAL-SRFF-JF8B-DXWH", "TRIAL-MCL8-M3X9-KDZY",
+    "TRIAL-KT6M-4GQ6-ULFG", "TRIAL-A35S-AHHG-YF9F",
+    "TRIAL-GZMV-K83B-Z2D8", "TRIAL-GUQZ-VJ3B-XXH6",
+    "TRIAL-34WB-L3R6-5462", "TRIAL-HF79-BP54-5J78",
+    "TRIAL-2H36-RXBJ-SKNP", "TRIAL-XF2H-GV35-MEJU",
+    "TRIAL-9WC6-EWF2-HXGK", "TRIAL-6WE6-6EER-SV3F",
+    "TRIAL-BKMF-U4MX-6JQJ", "TRIAL-MYBY-PBAC-AEG8",
+    "TRIAL-S2MG-NWDX-CWAX", "TRIAL-7ZAJ-KNUG-TE5R",
+    "TRIAL-KKQ5-5QSE-PJ4K", "TRIAL-9JLE-U8VV-Z2HB",
+    "TRIAL-42CS-HNC8-7YX2", "TRIAL-LVVG-GYK9-5ULJ",
+    "TRIAL-AHJ2-CMEM-X6TF", "TRIAL-BUTW-DYWM-7LV2",
+    "TRIAL-TFS3-39K8-SRG6", "TRIAL-X3R2-EEJP-VDK6",
+    "TRIAL-V3EY-2NKN-B4LH", "TRIAL-5RAK-XE3K-RPTN",
+    "TRIAL-4RQF-G62Q-VVHG", "TRIAL-RN8X-XYAM-NDX6",
+    "TRIAL-SM8Z-SW67-ZQQL", "TRIAL-3EVH-PHTS-YAGJ",
+    "TRIAL-RMDU-3AHL-V2BZ", "TRIAL-BCEC-ZT4R-6K2X",
+    "TRIAL-PQU2-YBAN-5RYA", "TRIAL-8WJB-9CGC-XZG5",
+    "TRIAL-RHNJ-8CDG-4KUK", "TRIAL-R28W-97XP-22XS",
+    "TRIAL-64GN-AXH7-XKJL", "TRIAL-M5D8-ZZK9-GFQM",
+    "TRIAL-N42L-WR8D-88VA", "TRIAL-SPE4-VVRY-ZZ7J",
+    "TRIAL-HBFL-TDK2-58QF", "TRIAL-ZL7V-ZEWN-PGAR",
+    "TRIAL-NFSC-Q2PH-WULA", "TRIAL-6NCA-A6XR-J4F4",
+}
+
 local ONE_DAY_KEYS = {
-    "KB1D-7M4Q-X9PA", "KB1D-2K8R-L5TN", "KB1D-9W3F-B6CZ",
-    "KB1D-4P7N-H2YD", "KB1D-8A5X-Q3MK", "KB1D-6T2B-J9RW",
-    "KB1D-3C7L-P4VF", "KB1D-5N9D-K2XA", "KB1D-1R6M-Z8QB",
-    "KB1D-7F3P-W5HC", "KB1D-2X8K-N4JD", "KB1D-9B5T-M3QW",
-    "KB1D-4H7C-A6PY", "KB1D-8Q2N-R5KF", "KB1D-6J9W-C3LA",
-    "KB1D-3M5X-T7PB", "KB1D-5K4R-Y8ND", "KB1D-1P7A-F6CQ",
-    "KB1D-7D2H-X9MW", "KB1D-2V8B-L4TN", "KB1D-9C3Q-P5RA",
-    "KB1D-4W6K-J2XF", "KB1D-8N1M-B7TY", "KB1D-6A5P-Q3RC",
-    "KB1D-3T9F-H4VK",
+    "KB1D-SLBD-CRE4-NRPA", "KB1D-EHCP-5WTD-459U",
+    "KB1D-LA9L-PZD9-VYMD", "KB1D-3RYS-4JAM-KQ8Q",
+    "KB1D-XD5H-36QX-RRTC", "KB1D-YBK8-RKRY-3MSF",
+    "KB1D-8K5S-6AKB-HXDG", "KB1D-54NK-2TEK-Q3MQ",
+    "KB1D-A7BM-Q6UL-3J6L", "KB1D-F8AX-VHA9-NCFZ",
+    "KB1D-RQTE-ZM53-6BJC", "KB1D-MUP2-45U9-VEPL",
+    "KB1D-RAGQ-FXDJ-E4TS", "KB1D-S2HA-FRWP-Y2NL",
 }
 
 local SEVEN_DAY_KEYS = {
-    "KB7D-X8M4-Q2PA", "KB7D-K5R9-T3WN", "KB7D-B7F2-L6YC",
-    "KB7D-P4N8-H1QD", "KB7D-W3A6-Z9MK", "KB7D-C2T7-R5VX",
-    "KB7D-J9Q4-M6PB", "KB7D-F1K8-Y3ND", "KB7D-A6W2-P9TC",
-    "KB7D-N5X7-B4RQ",
+    "KB7D-M3DQ-DQ8X-K5KR", "KB7D-JBNS-3Z92-VWN9",
+    "KB7D-L4Q8-FEM4-YJGX", "KB7D-KA5C-NLSB-PENC",
+    "KB7D-T9VM-3EX3-LVZ5", "KB7D-YXHD-A4KF-KBSH",
+    "KB7D-8ZCN-F7Y7-SFG2", "KB7D-JP5Y-Z3DM-ZJ8V",
+    "KB7D-FBL5-WH59-RNTE", "KB7D-78G9-KWQE-BGQX",
+    "KB7D-7FCQ-T9EY-ZFA9", "KB7D-PCNN-GJKN-LTYF",
+    "KB7D-D63E-F956-S4JG", "KB7D-DY5K-EV2P-CA5J",
 }
 
 local THIRTY_DAY_KEYS = {
-    "KB30D-7Q4M-X9PA", "KB30D-2R8K-L5TN", "KB30D-9F3W-B6CZ",
-    "KB30D-4N7P-H2YD", "KB30D-8X5A-Q3MK", "KB30D-6B2T-J9RW",
-    "KB30D-3L7C-P4VF", "KB30D-5D9N-K2XA", "KB30D-1M6R-Z8QB",
-    "KB30D-7P3F-W5HC",
+    "KB30D-X633-YKKR-X6WS", "KB30D-YSNW-7W5L-CJNL",
+    "KB30D-KL9P-6PM6-87U3", "KB30D-PN59-HN9E-BWE9",
+    "KB30D-9QDY-J9NQ-RR4S", "KB30D-ZKUS-NPMB-BHNS",
+    "KB30D-NLJL-7KZH-4HT6", "KB30D-BLXL-26C3-C2MD",
+    "KB30D-LGVD-G2MT-VWAH", "KB30D-SRXW-X4TE-H39M",
+    "KB30D-A5QW-V4RY-JHB8",
 }
 
 local LIFETIME_KEYS = {
-    "KBLIFE-X7M4-Q9PA", "KBLIFE-K2R8-L5TN", "KBLIFE-B9F3-W6CZ",
-    "KBLIFE-P4N7-H2YD", "KBLIFE-Z8X5-A3MK",
+    "KBLIFE-A7V2-U4AH-P2MW", "KBLIFE-PT68-WDFZ-RPMA",
+    "KBLIFE-EU4B-FZPR-2U5N", "KBLIFE-9FC4-KF7K-FYED",
+    "KBLIFE-H4BU-6QP9-GA8R", "KBLIFE-9KTT-C788-BFMJ",
+    "KBLIFE-V8Z8-3PEE-KLNT", "KBLIFE-ZPFB-PDZ8-GGPL",
+    "KBLIFE-KQ5H-FFKP-WTEG", "KBLIFE-DZ9B-K8UP-R7G2",
 }
 
 local MASTER_KEY = "999KEY999"
+local TRIAL_DURATION = 15 * 60
+local FULL_ACCESS_POINTS = 50
+local TRIAL_ACCESS_POINTS = 10
 
 local function RegisterKeys(keys, duration, points, category)
     for _, key in ipairs(keys) do
@@ -412,10 +454,13 @@ local function RegisterKeys(keys, duration, points, category)
     end
 end
 
-RegisterKeys(ONE_DAY_KEYS, 86400, 10, "1 DIA")
-RegisterKeys(SEVEN_DAY_KEYS, 604800, 25, "7 DIAS")
-RegisterKeys(THIRTY_DAY_KEYS, 2592000, 40, "30 DIAS")
-RegisterKeys(LIFETIME_KEYS, nil, 50, "VITALÍCIA")
+RegisterKeys(TRIAL_KEYS, TRIAL_DURATION, TRIAL_ACCESS_POINTS, "TRIAL — 15 MIN")
+RegisterKeys(ONE_DAY_KEYS, 86400, FULL_ACCESS_POINTS, "1 DIA")
+RegisterKeys(SEVEN_DAY_KEYS, 604800, FULL_ACCESS_POINTS, "7 DIAS")
+RegisterKeys(THIRTY_DAY_KEYS, 2592000, FULL_ACCESS_POINTS, "30 DIAS")
+RegisterKeys(LIFETIME_KEYS, nil, FULL_ACCESS_POINTS, "VITALÍCIA")
+
+-- 50 trial + 14 one-day + 14 seven-day + 11 thirty-day + 10 lifetime + 1 master = 100.
 
 --============================================================
 -- 06. UTILITIES
@@ -4216,7 +4261,7 @@ local function CreateLicenseScreen()
                 activating = false
                 return
             end
-            points, category = 50, "MASTER"
+            points, duration, category = FULL_ACCESS_POINTS, nil, "MASTER"
         else
             local data = KEY_DATABASE[key]
             if not data then
